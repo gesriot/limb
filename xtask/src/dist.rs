@@ -18,7 +18,7 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
 use crate::{
     DistOptions,
-    export::{build_release, checkout, engine_commit, suggest_force},
+    export::{build_release, check_no_source_folders, checkout, engine_commit, suggest_force},
 };
 
 const MARKER: &str = ".limb-dist";
@@ -49,6 +49,9 @@ pub(crate) fn dist(options: DistOptions) -> Result<(PathBuf, Option<PathBuf>)> {
         &["--package", "limb_editor", "--package", "limb_runtime"],
         PROGRAMS.map(|(name, _)| name),
     )?;
+    for program in &binaries {
+        check_no_source_folders(&checkout, program)?;
+    }
     let untracked = untracked_files(&checkout)?;
     package(
         &projects,

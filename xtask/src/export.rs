@@ -1,6 +1,7 @@
 use std::{
     env,
     ffi::OsString,
+    fs,
     io::{BufRead, BufReader},
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -109,9 +110,13 @@ pub(crate) fn build_release<const N: usize>(
     if TARGET.contains("-apple-darwin") {
         command.env("MACOSX_DEPLOYMENT_TARGET", "14.2");
     }
-    if TARGET.contains("-windows-msvc") {
-        static_windows_crt(&mut command);
-    }
+    add_compiler_flags(&mut command, &release_flags(checkout));
+    // The crate with the sources of Luau leaves its internal checks on in
+    // release builds. They cost time and keep the paths of those sources.
+    let cpp_flags = format!("CXXFLAGS_{}", TARGET.replace('-', "_"));
+    let mut flags = env::var_os(&cpp_flags).unwrap_or_default();
+    flags.push(" -DNDEBUG");
+    command.env(cpp_flags, flags);
     let mut cargo = command.spawn().context("building release binaries")?;
     let output = cargo
         .stdout
@@ -144,31 +149,80 @@ pub(crate) fn build_release<const N: usize>(
     Ok(executables.map(|path| path.expect("each release executable was reported")))
 }
 
-fn static_windows_crt(command: &mut Command) {
-    // Match Cargo's precedence and preserve existing compiler flags. A clean
-    // Windows install should not have to install the VC++ redistributable.
-    const FLAG: &str = "-Ctarget-feature=+crt-static";
+/// The folders with the compiled sources, and what to call them instead.
+fn source_folders(checkout: &Path) -> Vec<(String, &'static str)> {
+    let home = |variable, folder| {
+        env::var_os(variable)
+            .map(PathBuf::from)
+            .or_else(|| Some(env::home_dir()?.join(folder)))
+    };
+    [
+        (Some(checkout.to_owned()), "limb"),
+        (home("CARGO_HOME", ".cargo"), "cargo"),
+        (home("RUSTUP_HOME", ".rustup"), "rustup"),
+    ]
+    .into_iter()
+    .filter_map(|(path, name)| Some((path?.to_str()?.to_owned(), name)))
+    .collect()
+}
+
+/// Panic messages keep the paths of the sources. Players must not see the
+/// folders and the user name of the computer that built the game.
+fn release_flags(checkout: &Path) -> Vec<String> {
+    let mut flags: Vec<_> = source_folders(checkout)
+        .into_iter()
+        .map(|(path, name)| format!("--remap-path-prefix={path}={name}"))
+        .collect();
+    // A clean Windows install should not have to install the VC++
+    // redistributable.
+    if TARGET.contains("-windows-msvc") {
+        flags.push("-Ctarget-feature=+crt-static".into());
+    }
+    flags
+}
+
+/// Refuse to give away a program that still names the folders of its sources.
+pub(crate) fn check_no_source_folders(checkout: &Path, program: &Path) -> Result<()> {
+    let contents = fs::read(program).with_context(|| format!("reading {}", program.display()))?;
+    let contents = String::from_utf8_lossy(&contents);
+    for (folder, _) in source_folders(checkout) {
+        ensure!(
+            !contents.contains(&folder),
+            "{} contains the path {folder}. If its C++ libraries were built by an older version \
+             of this command, run `cargo clean --release --target {TARGET}` and try again",
+            program.display()
+        );
+    }
+    Ok(())
+}
+
+/// Match Cargo's precedence and preserve existing compiler flags.
+fn add_compiler_flags(command: &mut Command, flags: &[String]) {
+    const SEPARATOR: &str = "\u{1f}";
     let target_flags = format!(
         "CARGO_TARGET_{}_RUSTFLAGS",
         TARGET.replace('-', "_").to_ascii_uppercase()
     );
-    if let Some(mut flags) = env::var_os("CARGO_ENCODED_RUSTFLAGS") {
-        if !flags.is_empty() {
-            flags.push("\u{1f}");
-        }
-        flags.push(FLAG);
-        command.env("CARGO_ENCODED_RUSTFLAGS", flags);
-    } else if let Some((name, mut flags)) = ["RUSTFLAGS", &target_flags]
-        .into_iter()
-        .find_map(|name| env::var_os(name).map(|flags| (name, flags)))
-    {
-        if !flags.is_empty() {
-            flags.push(" ");
-        }
-        flags.push(FLAG);
-        command.env(name, flags);
+    let existing = env::var("CARGO_ENCODED_RUSTFLAGS").ok().or_else(|| {
+        let flags = env::var("RUSTFLAGS").or_else(|_| env::var(target_flags));
+        Some(
+            flags
+                .ok()?
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(SEPARATOR),
+        )
+    });
+    if let Some(existing) = existing {
+        // Unlike RUSTFLAGS, this variable allows spaces in a path.
+        let all: Vec<_> = existing
+            .split(SEPARATOR)
+            .filter(|flag| !flag.is_empty())
+            .chain(flags.iter().map(String::as_str))
+            .collect();
+        command.env("CARGO_ENCODED_RUSTFLAGS", all.join(SEPARATOR));
     } else {
-        command.args(["--config", &format!("target.{TARGET}.rustflags=[{FLAG:?}]")]);
+        command.args(["--config", &format!("target.{TARGET}.rustflags={flags:?}")]);
     }
 }
 
