@@ -229,6 +229,29 @@ fn refuses_existing_or_unmarked_destinations_without_touching_neighbors() -> Res
 }
 
 #[test]
+fn legacy_export_is_neither_replaced_nor_used_as_an_output_folder() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let legacy = fixture.destination(false)?.path().to_owned();
+    let marker = format!("engine-export-v1\nproject=village\ntarget={TARGET}\n");
+    write_file(&legacy.join(".engine-export"), &marker)?;
+    fs::write(legacy.join("keep.txt"), "keep")?;
+
+    for out in [&fixture.out, &legacy] {
+        assert!(matches!(
+            previous_export(&fixture.project, out),
+            Err(PackageError::Foreign { .. })
+        ));
+        for force in [false, true] {
+            assert!(Destination::for_game(&fixture.project, out, force).is_err());
+        }
+    }
+    assert_eq!(fs::read_to_string(legacy.join(".engine-export"))?, marker);
+    assert_eq!(fs::read_to_string(legacy.join("keep.txt"))?, "keep");
+    assert!(!legacy.join(format!("village-{TARGET}")).exists());
+    Ok(())
+}
+
+#[test]
 fn force_only_replaces_a_marked_export_after_staging_succeeds() -> Result<()> {
     let fixture = Fixture::new()?;
     assert!(!previous_export(&fixture.project, &fixture.out)?.1);

@@ -47,6 +47,12 @@ impl Destination {
         // An earlier export may have been renamed or copied. Choosing it means
         // that same folder and not a place for another one inside.
         let chosen = canonical_output_path(out)?;
+        if metadata(&chosen.join(".engine-export"))?.is_some() {
+            return Err(PackageError::Foreign {
+                path: chosen,
+                reason: "this is a legacy export. Choose another folder",
+            });
+        }
         if let (Some(parent), Some(name)) = (chosen.parent(), chosen.file_name())
             && has_marker(&chosen, EXPORT_MARKER, &marker)?
         {
