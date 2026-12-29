@@ -5,6 +5,10 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[features]
+# Lets tests of other crates count the decoded save slots.
+test-reads = []
+
 [dependencies]
 limb_assets.workspace = true
 limb_core.workspace = true

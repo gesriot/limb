@@ -223,10 +223,10 @@ fn a_shot_saved_in_flight_goes_on_to_the_same_place() -> Result<()> {
 
     let (mut f, mut sim) = make()?;
     run(&mut f, &mut sim, 0.5, 60.0)?;
-    sim.apply_game_command(save("flight"), &mut f.assets)?;
+    sim.apply_game_command(&save("flight"), &mut f.assets)?;
     run(&mut f, &mut sim, 0.7, 60.0)?;
     assert!(point(&sim)?.is_some());
-    sim.apply_game_command(load("flight"), &mut f.assets)?;
+    sim.apply_game_command(&load("flight"), &mut f.assets)?;
     assert_eq!((point(&sim)?, shots(&sim)), (None, 1));
     run(&mut f, &mut sim, 0.7, 60.0)?;
     let resumed = point(&sim)?.context("the wall is hit after loading")?;

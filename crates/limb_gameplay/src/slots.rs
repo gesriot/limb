@@ -1,5 +1,7 @@
 use std::{
-    fs, io,
+    fs,
+    hash::{DefaultHasher, Hasher},
+    io,
     io::Write,
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
@@ -14,6 +16,9 @@ use crate::{GameSnapshot, GameplayError};
 const SAVE_VERSION: u32 = 5;
 const SLOT_PREFIX: &str = "slot-";
 const SLOT_EXTENSION: &str = ".ron";
+/// Copies of files that a save has replaced without being able to read them.
+/// The name must not look like a slot.
+const BACKUP_PREFIX: &str = "backup-";
 
 /// The slot format reuses the regular SceneFile structure for each scene.
 #[derive(Serialize, Deserialize)]
@@ -26,6 +31,26 @@ struct SlotFile<Snapshot> {
     world: Snapshot,
 }
 
+#[cfg(any(test, feature = "test-reads"))]
+thread_local! {
+    static DECODED_HERE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many slots this thread has decoded. Tests show with it that a frame
+/// never waits for this work, on a machine of any speed.
+#[cfg(any(test, feature = "test-reads"))]
+#[doc(hidden)]
+pub fn slots_decoded_on_this_thread() -> usize {
+    DECODED_HERE.get()
+}
+
+/// Enough to tell why a slot cannot be read when the rest has another format.
+#[derive(Deserialize)]
+struct SlotHeader {
+    version: u32,
+    project_id: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SaveInfo {
     pub slot: String,
@@ -33,6 +58,26 @@ pub struct SaveInfo {
     /// Milliseconds since the Unix epoch (UTC).
     pub saved_at: u64,
     pub scene: String,
+}
+
+/// A slot that can be loaded.
+#[derive(Clone, Debug)]
+pub(crate) struct SavedSlot {
+    pub(crate) info: SaveInfo,
+    /// Recognizes these contents without decoding them again.
+    pub(crate) contents: u64,
+}
+
+pub(crate) struct Replaced {
+    pub(crate) slot: SavedSlot,
+    pub(crate) backup: Option<PathBuf>,
+}
+
+/// Changes whenever somebody writes the file in an ordinary way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct FileStamp {
+    length: u64,
+    modified: Option<SystemTime>,
 }
 
 #[derive(Clone, Debug)]
@@ -62,12 +107,25 @@ impl SlotStore {
         &self.root
     }
 
+    /// Replace the slot atomically. A file that cannot be loaded is copied
+    /// aside first, byte for byte; without that copy it is not replaced.
     pub fn save(
         &self,
         slot: &str,
         label: Option<&str>,
         snapshot: &GameSnapshot,
     ) -> Result<(), GameplayError> {
+        self.replace(slot, label, snapshot, None).map(drop)
+    }
+
+    /// `known` are contents that have already been read successfully.
+    pub(crate) fn replace(
+        &self,
+        slot: &str,
+        label: Option<&str>,
+        snapshot: &GameSnapshot,
+        known: Option<u64>,
+    ) -> Result<Replaced, GameplayError> {
         let path = self.slot_path(slot)?;
         snapshot.validate()?;
 
@@ -96,31 +154,126 @@ impl SlotStore {
 
         if !self.check_directory()? {
             fs::create_dir_all(&self.root)
-                .map_err(|source| GameplayError::io(&self.root, source))?;
+                .map_err(|source| GameplayError::write(&self.root, source))?;
             self.check_directory()?;
         }
         Self::check_slot_file(&path)?;
-        let mut temporary =
-            NamedTempFile::new_in(&self.root).map_err(|source| GameplayError::io(&path, source))?;
-        temporary
-            .write_all(encoded.as_bytes())
-            .map_err(|source| GameplayError::io(&path, source))?;
-        temporary
-            .as_file()
-            .sync_all()
-            .map_err(|source| GameplayError::io(&path, source))?;
-        // The existing slot survives a failed write, sync or replacement.
-        // PersistError owns the temporary file and removes it on drop.
-        temporary
-            .persist(&path)
-            .map_err(|error| GameplayError::io(&path, error.error))?;
-        Ok(())
+        let temporary = self
+            .temporary(encoded.as_bytes())
+            .map_err(|source| GameplayError::write(&path, source))?;
+        let backup = self.protect(slot, &path, saved_at, known)?;
+        put_in_place(temporary, &path, backup.as_deref())?;
+        Ok(Replaced {
+            slot: SavedSlot {
+                info: SaveInfo {
+                    slot: slot.to_owned(),
+                    label: label.map(str::to_owned),
+                    saved_at,
+                    scene: snapshot.active_scene.clone(),
+                },
+                contents: fingerprint(encoded.as_bytes()),
+            },
+            backup,
+        })
+    }
+
+    fn temporary(&self, contents: &[u8]) -> io::Result<NamedTempFile> {
+        let mut file = NamedTempFile::new_in(&self.root)?;
+        file.write_all(contents)?;
+        file.as_file().sync_all()?;
+        Ok(file)
+    }
+
+    /// Look at the file that is about to be replaced, whatever was known about
+    /// it before. Returns the copy, if one was needed.
+    fn protect(
+        &self,
+        slot: &str,
+        path: &Path,
+        now: u64,
+        known: Option<u64>,
+    ) -> Result<Option<PathBuf>, GameplayError> {
+        let contents = match Self::read_contents(path) {
+            Ok(contents) => contents,
+            Err(GameplayError::MissingSlot(_)) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        if known == Some(fingerprint(&contents)) {
+            return Ok(None);
+        }
+        let Err(problem) = self.decode(path, &contents) else {
+            return Ok(None);
+        };
+        let failed = |source| GameplayError::SaveBackup {
+            path: path.to_owned(),
+            source,
+        };
+        let mut copy = self.temporary(&contents).map_err(failed)?;
+        let mut number = 1;
+        loop {
+            let suffix = if number == 1 {
+                String::new()
+            } else {
+                format!("-{number}")
+            };
+            let backup = self.root.join(format!(
+                "{BACKUP_PREFIX}{slot}-{now}{suffix}{SLOT_EXTENSION}"
+            ));
+            match copy.persist_noclobber(&backup) {
+                Ok(_) => {
+                    tracing::warn!(
+                        path = %path.display(), backup = %backup.display(), %problem,
+                        "Replacing a save slot that cannot be loaded; its copy is kept"
+                    );
+                    return Ok(Some(backup));
+                }
+                Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {
+                    copy = error.file;
+                    number += 1;
+                }
+                Err(error) => return Err(failed(error.error)),
+            }
+        }
     }
 
     pub fn load(&self, slot: &str) -> Result<GameSnapshot, GameplayError> {
         let path = self.slot_path(slot)?;
         self.check_directory()?;
-        self.read_file(&path).map(|save| save.world)
+        self.read_file(&path).map(|(save, _)| save.world)
+    }
+
+    /// Names of the files that look like slots, whatever they hold.
+    pub(crate) fn slots(&self) -> Result<Vec<String>, GameplayError> {
+        let mut slots = Vec::new();
+        if !self.check_directory()? {
+            return Ok(slots);
+        }
+        let failed = |source| GameplayError::io(&self.root, source);
+        for entry in fs::read_dir(&self.root).map_err(failed)? {
+            let name = entry.map_err(failed)?.file_name();
+            if let Some(slot) = name.to_str().and_then(slot_name)
+                && validate_slot(slot).is_ok()
+            {
+                slots.push(slot.to_owned());
+            }
+        }
+        Ok(slots)
+    }
+
+    pub(crate) fn stamp(&self, slot: &str) -> Option<FileStamp> {
+        let metadata = fs::symlink_metadata(self.slot_path(slot).ok()?).ok()?;
+        Some(FileStamp {
+            length: metadata.len(),
+            modified: metadata.modified().ok(),
+        })
+    }
+
+    pub(crate) fn check(&self, slot: &str) -> Result<SavedSlot, GameplayError> {
+        let (save, contents) = self.read_file(&self.slot_path(slot)?)?;
+        Ok(SavedSlot {
+            info: save.info(slot),
+            contents,
+        })
     }
 
     pub fn list(&self) -> Result<Vec<SaveInfo>, GameplayError> {
@@ -139,33 +292,18 @@ impl SlotStore {
                 }
             };
             let file_name = entry.file_name();
-            let Some(slot) = file_name
-                .to_str()
-                .and_then(|name| name.strip_prefix(SLOT_PREFIX))
-                .and_then(|name| name.strip_suffix(SLOT_EXTENSION))
-            else {
+            let Some(slot) = file_name.to_str().and_then(slot_name) else {
                 continue;
             };
             let path = entry.path();
             match validate_slot(slot).and_then(|()| self.read_file(&path)) {
-                Ok(save) => entries.push(SaveInfo {
-                    slot: slot.to_owned(),
-                    label: save.label,
-                    saved_at: save.saved_at,
-                    scene: save.world.active_scene,
-                }),
+                Ok((save, _)) => entries.push(save.info(slot)),
                 Err(error) => {
                     tracing::warn!(path = %path.display(), error = %error, "Skipping invalid save slot");
                 }
             }
         }
-        // A slot ID is the stable tie-breaker for saves made in the same millisecond.
-        entries.sort_unstable_by(|left, right| {
-            right
-                .saved_at
-                .cmp(&left.saved_at)
-                .then_with(|| left.slot.cmp(&right.slot))
-        });
+        newest_first(&mut entries);
         Ok(entries)
     }
 
@@ -202,14 +340,47 @@ impl SlotStore {
         }
     }
 
-    fn read_file(&self, path: &Path) -> Result<SlotFile<GameSnapshot>, GameplayError> {
+    fn read_file(&self, path: &Path) -> Result<(SlotFile<GameSnapshot>, u64), GameplayError> {
+        let contents = Self::read_contents(path)?;
+        Ok((self.decode(path, &contents)?, fingerprint(&contents)))
+    }
+
+    fn read_contents(path: &Path) -> Result<Vec<u8>, GameplayError> {
         Self::check_slot_file(path)?;
-        let encoded = fs::read_to_string(path).map_err(|source| GameplayError::io(path, source))?;
-        let mut file: SlotFile<GameSnapshot> =
-            ron::from_str(&encoded).map_err(|source| GameplayError::Decode {
-                path: path.to_owned(),
-                source: Box::new(source),
-            })?;
+        fs::read(path).map_err(|source| match source.kind() {
+            io::ErrorKind::NotFound => GameplayError::MissingSlot(path.to_owned()),
+            _ => GameplayError::io(path, source),
+        })
+    }
+
+    fn decode(
+        &self,
+        path: &Path,
+        contents: &[u8],
+    ) -> Result<SlotFile<GameSnapshot>, GameplayError> {
+        #[cfg(any(test, feature = "test-reads"))]
+        DECODED_HERE.set(DECODED_HERE.get() + 1);
+        let encoded = std::str::from_utf8(contents).map_err(|source| GameplayError::NotUtf8 {
+            path: path.to_owned(),
+            source,
+        })?;
+        let mut file: SlotFile<GameSnapshot> = match ron::from_str(encoded) {
+            Ok(file) => file,
+            Err(source) => {
+                // A newer game may have written fields that are unknown here.
+                // That file is not damaged.
+                if let Ok(header) = ron::from_str::<SlotHeader>(encoded) {
+                    if !(1..=SAVE_VERSION).contains(&header.version) {
+                        return Err(GameplayError::UnsupportedVersion(header.version));
+                    }
+                    self.check_project(header.project_id)?;
+                }
+                return Err(GameplayError::Decode {
+                    path: path.to_owned(),
+                    source: Box::new(source),
+                });
+            }
+        };
         match file.version {
             1 => {
                 file.world.dialogue = crate::DialogueSave::default();
@@ -240,15 +411,78 @@ impl SlotStore {
                 snapshot.residents.clear();
             }
         }
-        if file.project_id != self.project_id {
-            return Err(GameplayError::WrongProject {
-                expected: self.project_id.clone(),
-                actual: file.project_id,
-            });
-        }
-        file.world.validate()?;
+        file.project_id = self.check_project(file.project_id)?;
+        file.world
+            .validate()
+            .map_err(|source| GameplayError::InvalidSlotContents {
+                path: path.to_owned(),
+                source: Box::new(source),
+            })?;
         Ok(file)
     }
+
+    fn check_project(&self, actual: String) -> Result<String, GameplayError> {
+        if actual != self.project_id {
+            return Err(GameplayError::WrongProject {
+                expected: self.project_id.clone(),
+                actual,
+            });
+        }
+        Ok(actual)
+    }
+}
+
+impl SlotFile<GameSnapshot> {
+    fn info(self, slot: &str) -> SaveInfo {
+        SaveInfo {
+            slot: slot.to_owned(),
+            label: self.label,
+            saved_at: self.saved_at,
+            scene: self.world.active_scene,
+        }
+    }
+}
+
+/// The existing slot survives a failed replacement.
+fn put_in_place(
+    temporary: NamedTempFile,
+    path: &Path,
+    backup: Option<&Path>,
+) -> Result<(), GameplayError> {
+    // PersistError owns the temporary file and removes it on drop.
+    let Err(error) = temporary.persist(path) else {
+        return Ok(());
+    };
+    // The original is still in place. Repeated attempts must not fill the disk
+    // with copies of it.
+    if let Some(backup) = backup
+        && let Err(error) = fs::remove_file(backup)
+    {
+        tracing::warn!(path = %backup.display(), %error, "Could not remove an unneeded copy");
+    }
+    Err(GameplayError::write(path, error.error))
+}
+
+fn slot_name(file_name: &str) -> Option<&str> {
+    file_name
+        .strip_prefix(SLOT_PREFIX)?
+        .strip_suffix(SLOT_EXTENSION)
+}
+
+/// A slot ID is the stable tie-breaker for saves made in the same millisecond.
+pub(crate) fn newest_first(saves: &mut [SaveInfo]) {
+    saves.sort_unstable_by(|left, right| {
+        right
+            .saved_at
+            .cmp(&left.saved_at)
+            .then_with(|| left.slot.cmp(&right.slot))
+    });
+}
+
+fn fingerprint(contents: &[u8]) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    hasher.write(contents);
+    hasher.finish()
 }
 
 fn is_link(metadata: &fs::Metadata) -> bool {
@@ -267,7 +501,7 @@ fn is_link(metadata: &fs::Metadata) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::{
         collections::BTreeMap,
         sync::{
@@ -281,12 +515,12 @@ mod tests {
     use tracing_subscriber::{Layer, layer::Context, prelude::*};
 
     use super::*;
-    use crate::{BodyVelocity, Fact, Facts, SceneSnapshot, ScriptState, StateValue};
+    use crate::{BodyVelocity, Fact, Facts, SaveProblem, SceneSnapshot, ScriptState, StateValue};
 
     const SCENE_STREET: &str = "scenes/village.ron";
     const SCENE_HOUSE: &str = "scenes/house.ron";
 
-    fn fixture() -> anyhow::Result<GameSnapshot> {
+    pub(crate) fn fixture() -> anyhow::Result<GameSnapshot> {
         let entity = Uuid::new_v4();
         let mut facts = Facts::default();
         facts.set("house.item_taken", Fact::Bool(true))?;
@@ -719,6 +953,179 @@ mod tests {
             Err(GameplayError::InvalidSaveDirectory(_))
         ));
         assert!(!store.slot_path("new")?.exists());
+        Ok(())
+    }
+
+    /// Files that `store` must not lose, with the reason to refuse them.
+    pub(crate) fn unusable_files(
+        store: &SlotStore,
+    ) -> anyhow::Result<Vec<(&'static str, Vec<u8>, SaveProblem)>> {
+        store.save("sample", Some("Гавань"), &fixture()?)?;
+        let path = store.slot_path("sample")?;
+        let good = fs::read_to_string(&path)?;
+        fs::remove_file(&path)?;
+        let version = |number: u32| {
+            let changed = good.replacen("version: 5,", &format!("version: {number},"), 1);
+            assert_ne!(changed, good);
+            changed
+        };
+        let foreign = good.replacen(
+            &format!("project_id: {:?}", store.project_id),
+            "project_id: \"another\"",
+            1,
+        );
+        assert_ne!(foreign, good);
+        // A later format may differ in more than its number.
+        let later = version(7).replacen("world: (", "weather: Rain(3), world: (tide: 4,", 1);
+        let mut invalid_text = good.clone().into_bytes();
+        let label = good.find("Гавань").expect("the label is in the file");
+        invalid_text[label] = 0xff;
+        let half = good.as_bytes()[..good.len() * 3 / 5].to_vec();
+        Ok(vec![
+            ("half", half, SaveProblem::Damaged),
+            ("text", invalid_text, SaveProblem::Damaged),
+            ("empty", Vec::new(), SaveProblem::Damaged),
+            ("newer", version(6).into(), SaveProblem::UnsupportedVersion),
+            ("later", later.into(), SaveProblem::UnsupportedVersion),
+            ("foreign", foreign.into(), SaveProblem::Foreign),
+        ])
+    }
+
+    fn backups(store: &SlotStore, slot: &str) -> anyhow::Result<Vec<Vec<u8>>> {
+        let mut files = Vec::new();
+        for entry in fs::read_dir(store.root())? {
+            let path = entry?.path();
+            let name = path.file_name().and_then(|name| name.to_str());
+            if name.is_some_and(|name| name.starts_with(&format!("backup-{slot}-"))) {
+                files.push(fs::read(path)?);
+            }
+        }
+        Ok(files)
+    }
+
+    #[test]
+    fn a_save_keeps_a_copy_of_every_file_that_it_cannot_read() -> anyhow::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let store = SlotStore::new(temp.path().into(), "game".into());
+        let snapshot = fixture()?;
+        for (slot, original, problem) in unusable_files(&store)? {
+            let path = store.slot_path(slot)?;
+            fs::write(&path, &original)?;
+            let error = store.load(slot).expect_err("the file is unusable");
+            assert_eq!(error.problem(), problem, "{slot}: {error}");
+            assert_eq!(fs::read(&path)?, original, "loading changes nothing");
+
+            let saved = store.replace(slot, None, &snapshot, None)?;
+            assert!(saved.backup.is_some());
+            assert_eq!(store.load(slot)?, snapshot);
+            assert_eq!(backups(&store, slot)?, std::slice::from_ref(&original));
+
+            // The new file is sound, so the next save makes no copy.
+            assert!(store.replace(slot, None, &snapshot, None)?.backup.is_none());
+            // Another accident with the same slot leaves the first copy alone.
+            fs::write(&path, b"another accident")?;
+            store.save(slot, None, &snapshot)?;
+            let copies = backups(&store, slot)?;
+            assert_eq!(copies.len(), 2);
+            assert!(copies.contains(&original));
+            assert!(copies.contains(&b"another accident".to_vec()));
+        }
+        // Copies are not offered as slots.
+        assert_eq!(store.list()?.len(), 6);
+        Ok(())
+    }
+
+    #[test]
+    fn copies_of_the_same_moment_do_not_replace_each_other() -> anyhow::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let store = SlotStore::new(temp.path().into(), "game".into());
+        let path = store.slot_path("quick")?;
+        for contents in ["first", "second", "third"] {
+            fs::write(&path, contents)?;
+            assert!(store.protect("quick", &path, 1234, None)?.is_some());
+        }
+        let mut copies = backups(&store, "quick")?;
+        copies.sort();
+        assert_eq!(copies, [&b"first"[..], b"second", b"third"]);
+        Ok(())
+    }
+
+    #[test]
+    fn the_file_itself_decides_and_not_what_was_known_about_it() -> anyhow::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let store = SlotStore::new(temp.path().into(), "game".into());
+        let snapshot = fixture()?;
+        let known = store.replace("quick", None, &snapshot, None)?.slot.contents;
+        let decoded = slots_decoded_on_this_thread();
+        let saved = store.replace("quick", None, &snapshot, Some(known))?;
+        assert!(saved.backup.is_none());
+        assert_eq!(slots_decoded_on_this_thread(), decoded);
+
+        fs::write(store.slot_path("quick")?, b"replaced by somebody")?;
+        let saved = store.replace("quick", None, &snapshot, Some(saved.slot.contents))?;
+        assert!(saved.backup.is_some());
+        assert_eq!(backups(&store, "quick")?, [b"replaced by somebody"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_replacement_keeps_the_original_and_no_copies() -> anyhow::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let store = SlotStore::new(temp.path().into(), "game".into());
+        // A file cannot take the place of a directory with something in it.
+        let path = store.slot_path("quick")?;
+        fs::create_dir(&path)?;
+        fs::write(path.join("inside"), b"original")?;
+        let backup = temp.path().join("backup-quick-1.ron");
+        fs::write(&backup, b"copy")?;
+        let error = put_in_place(store.temporary(b"new")?, &path, Some(&backup))
+            .expect_err("the replacement cannot succeed");
+        assert_eq!(error.problem(), SaveProblem::WriteFailed);
+        assert_eq!(fs::read(path.join("inside"))?, b"original");
+        assert_eq!(fs::read_dir(temp.path())?.count(), 1);
+
+        // Saving refuses such a slot before it writes anything.
+        let error = store
+            .save("quick", None, &fixture()?)
+            .expect_err("a directory is not a slot");
+        assert_eq!(error.problem(), SaveProblem::Unreadable);
+        assert_eq!(fs::read_dir(temp.path())?.count(), 1);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn without_a_copy_or_a_look_at_the_file_nothing_is_replaced() -> anyhow::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("saves");
+        fs::create_dir(&root)?;
+        let store = SlotStore::new(root.clone(), "game".into());
+        let path = store.slot_path("quick")?;
+        fs::write(&path, b"damaged")?;
+
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o000))?;
+        if fs::read(&path).is_ok() {
+            // The administrator reads everything, and there is nothing to test.
+            return Ok(());
+        }
+        let error = store
+            .save("quick", None, &fixture()?)
+            .expect_err("nobody knows what the file holds");
+        assert_eq!(error.problem(), SaveProblem::Unreadable);
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o500))?;
+        let refused = store.protect("quick", &path, 1, None);
+        let saved = store.save("quick", None, &fixture()?);
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o700))?;
+        let error = refused.expect_err("a copy cannot be made");
+        assert_eq!(error.problem(), SaveProblem::BackupFailed);
+        let error = saved.expect_err("nothing can be written");
+        assert_eq!(error.problem(), SaveProblem::WriteFailed);
+        assert_eq!(fs::read(&path)?, b"damaged");
+        assert_eq!(fs::read_dir(&root)?.count(), 1);
         Ok(())
     }
 

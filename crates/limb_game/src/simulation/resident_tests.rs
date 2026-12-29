@@ -334,7 +334,8 @@ fn scene_return_and_v3_roundtrip_preserve_current_intent_then_catch_up_after_clo
     assert!(saved.x > -2.0 && saved.x < 0.0);
     let clock = simulation.clock().snapshot();
     simulation.apply_game_command(
-        GameCommand::Save {
+        &GameCommand::Save {
+            request: 0,
             slot: "test".into(),
             label: None,
         },
@@ -356,7 +357,8 @@ fn scene_return_and_v3_roundtrip_preserve_current_intent_then_catch_up_after_clo
     assert_eq!(store.load("test")?.scenes.len(), slot.scenes.len());
     simulation.context_mut().game.clock.advance(12.0)?;
     simulation.apply_game_command(
-        GameCommand::Load {
+        &GameCommand::Load {
+            request: 0,
             slot: "test".into(),
         },
         &mut assets,
@@ -388,10 +390,10 @@ fn scene_return_and_v3_roundtrip_preserve_current_intent_then_catch_up_after_clo
             spawn: "Spawn".into(),
         })
     };
-    simulation.apply_game_command(change("scenes/house.ron")?, &mut assets)?;
+    simulation.apply_game_command(&change("scenes/house.ron")?, &mut assets)?;
     simulation.context_mut().game.clock.advance(13.0)?;
     simulation.tick(Duration::ZERO, &assets)?;
-    simulation.apply_game_command(change("scenes/main.ron")?, &mut assets)?;
+    simulation.apply_game_command(&change("scenes/main.ron")?, &mut assets)?;
     simulation.tick(Duration::ZERO, &assets)?;
     let actor = simulation
         .scene()

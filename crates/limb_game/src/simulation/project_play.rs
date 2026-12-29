@@ -13,15 +13,15 @@ use limb_assets::{AssetPath, AssetServer};
 use limb_core::{InputState, Key};
 use limb_gameplay::{
     BodyVelocity, Clock, ClockSnapshot, DialogueActive, DialogueMemory, Facts, FactsCatalog,
-    GameSnapshot, ItemCatalog, ItemCatalogWatcher, Journal, SceneSnapshot, SlotStore, StateValue,
-    new_game_equipment, new_game_inventories,
+    GameSnapshot, ItemCatalog, ItemCatalogWatcher, Journal, SaveProblem, SceneSnapshot, SlotIndex,
+    SlotStore, StateValue, new_game_equipment, new_game_inventories,
 };
 use limb_project::Project;
 use limb_scene::{
     ComponentRegistry, DeserializeContext, Equipment, EquipmentSlots, Inventory, ItemPickup, Scene,
     SceneFile, SerializeContext, Uuid,
 };
-use limb_scripting::{GameCommand, ScriptContext, ScriptRuntime};
+use limb_scripting::{GameCommand, SaveOutcome, ScriptContext, ScriptRuntime};
 
 use super::{FIXED_SECONDS, Simulation, SimulationError, TickAssets};
 
@@ -45,6 +45,15 @@ struct PreparedScene {
     scripts: Option<ScriptRuntime>,
     accumulator: f64,
     camera: Option<Uuid>,
+}
+
+/// What a request has done to the running world.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Applied {
+    Saved(SaveOutcome),
+    SceneChanged,
+    /// Another game goes on: a loaded one or a new one.
+    GameReplaced,
 }
 
 impl Simulation {
@@ -88,7 +97,11 @@ impl Simulation {
     ) -> Self {
         let mut simulation = Self::new(scene);
         simulation.context_mut().actions = settings.actions().clone();
-        simulation.context_mut().game.store = Some(slots);
+        // Scripts may ask for the slots in their first hook. Read them now,
+        // while the game is still being opened, and never in a hook.
+        let mut saves = SlotIndex::new(slots);
+        saves.wait();
+        simulation.context_mut().game.saves = Some(saves);
         let catalog = FactsCatalog::read_project(project.root()).unwrap_or_else(|error| {
             tracing::error!(%error, detail = ?error, "Cannot read project facts catalog");
             FactsCatalog::default()
@@ -245,6 +258,9 @@ impl Simulation {
         assets: &mut AssetServer,
         input: &mut InputState<Key>,
     ) -> Result<(), SimulationError> {
+        if let Some(saves) = &mut self.context_mut().game.saves {
+            saves.poll();
+        }
         // Publish authored prefab changes before the first gameplay hook of
         // the frame, never while Luau or Rapier is borrowing the document.
         let watch = self.project.as_ref().is_some_and(|play| play.watch_files);
@@ -292,53 +308,75 @@ impl Simulation {
         if self.context().game.commands.is_empty() {
             return;
         }
-        let mut commands = std::mem::take(&mut self.context_mut().game.commands);
-        for command in commands.drain(..) {
+        let mut commands = std::mem::take(&mut self.context_mut().game.commands).into_iter();
+        while let Some(command) = commands.next() {
             let operation = match &command {
                 GameCommand::Save { .. } => "Game.save",
                 GameCommand::Load { .. } => "Game.load",
                 GameCommand::ChangeScene { .. } => "Game.change_scene",
                 GameCommand::NewGame => "Game.new_game",
             };
-            match self.apply_game_command(command, assets) {
-                // Once the world changes, the remaining requests belonged to
-                // scripts of the old scene and must not be replayed in the new one.
-                Ok(true) => break,
-                Ok(false) => {}
+            let applied = self.apply_game_command(&command, assets);
+            let game = &mut self.context_mut().game;
+            // Once the world changes, the remaining requests belonged to
+            // scripts of the old scene and must not be replayed in the new one.
+            match applied {
+                Ok(Applied::Saved(outcome)) => {
+                    if let Some(result) = command.result(Ok(outcome)) {
+                        game.add_save_result(result);
+                    }
+                }
+                Ok(Applied::SceneChanged) => {
+                    // It is the same game, and its next scene may still have to
+                    // tell the player how these requests have ended.
+                    for result in commands
+                        .by_ref()
+                        .filter_map(|command| command.result(Err(SaveProblem::Cancelled)))
+                    {
+                        game.add_save_result(result);
+                    }
+                }
+                Ok(Applied::GameReplaced) => {
+                    game.save_results.clear();
+                    game.save_results
+                        .extend(command.result(Ok(SaveOutcome::default())));
+                    return;
+                }
                 Err(error) => {
                     // This is a deferred content error, not a failed simulation.
                     // Report it to terminal and editor Console without pausing.
                     tracing::error!(operation, %error, detail = ?error, "Game request failed");
+                    if let Some(result) = command.result(Err(save_problem(&command, &error))) {
+                        game.add_save_result(result);
+                    }
                 }
             }
         }
-        self.context_mut().game.commands = commands;
     }
 
-    // The boolean signals that a successful command replaced the current world.
     pub(super) fn apply_game_command(
         &mut self,
-        command: GameCommand,
+        command: &GameCommand,
         assets: &mut AssetServer,
-    ) -> Result<bool, SimulationError> {
+    ) -> Result<Applied, SimulationError> {
         match command {
-            GameCommand::Save { slot, label } => {
+            GameCommand::Save { slot, label, .. } => {
                 let snapshot = self.capture_game(assets)?;
-                self.store()?.save(&slot, label.as_deref(), &snapshot)?;
+                let backup_created = self.saves_mut()?.save(slot, label.as_deref(), &snapshot)?;
                 tracing::info!(%slot, scene = %snapshot.active_scene, "Game saved");
-                Ok(false)
+                Ok(Applied::Saved(SaveOutcome { backup_created }))
             }
-            GameCommand::Load { slot } => {
-                let snapshot = self.store()?.load(&slot)?;
+            GameCommand::Load { slot, .. } => {
+                let snapshot = self.saves_mut()?.load(slot)?;
                 let active = snapshot.active_scene.clone();
                 self.load_game(snapshot, assets)?;
                 self.presentation_mut().reset_after_load();
                 tracing::info!(%slot, scene = %active, "Game loaded");
-                Ok(true)
+                Ok(Applied::GameReplaced)
             }
             GameCommand::ChangeScene { path, spawn } => {
-                self.change_scene(path, &spawn, assets)?;
-                Ok(true)
+                self.change_scene(path.clone(), spawn, assets)?;
+                Ok(Applied::SceneChanged)
             }
             GameCommand::NewGame => {
                 let start = self.project()?.start.clone();
@@ -361,16 +399,16 @@ impl Simulation {
                 self.install(prepared, start, Facts::default(), None);
                 self.presentation_mut().reset_after_load();
                 self.project_mut()?.visited.clear();
-                Ok(true)
+                Ok(Applied::GameReplaced)
             }
         }
     }
 
-    fn store(&self) -> Result<&SlotStore, SimulationError> {
-        self.context()
+    fn saves_mut(&mut self) -> Result<&mut SlotIndex, SimulationError> {
+        self.context_mut()
             .game
-            .store
-            .as_ref()
+            .saves
+            .as_mut()
             .ok_or(SimulationError::ProjectRequired)
     }
 
@@ -630,7 +668,10 @@ impl Simulation {
         prepared.context.presentation = std::mem::take(&mut self.context_mut().presentation);
         prepared.context.presentation.clear_ui();
         prepared.context.presentation.cancel_rebind();
-        prepared.context.game.store = self.context_mut().game.store.take();
+        let game = &mut self.context_mut().game;
+        prepared.context.game.saves = game.saves.take();
+        prepared.context.game.save_results = std::mem::take(&mut game.save_results);
+        prepared.context.game.last_save_request = game.last_save_request;
         prepared.context.game.catalog = std::mem::take(&mut self.context_mut().game.catalog);
         prepared.context.game.items = std::mem::take(&mut self.context_mut().game.items);
         prepared.context.game.inventories =
@@ -656,6 +697,18 @@ impl Simulation {
         project.pending_spawn = spawn;
         project.prefab_watcher.reset();
         project.revision = project.revision.wrapping_add(1);
+    }
+}
+
+fn save_problem(command: &GameCommand, error: &SimulationError) -> SaveProblem {
+    let problem = match error {
+        SimulationError::Gameplay(error) => error.problem(),
+        _ => SaveProblem::SnapshotFailed,
+    };
+    // The same errors about a world mean something else when it comes from a slot.
+    match (command, problem) {
+        (GameCommand::Load { .. }, SaveProblem::SnapshotFailed) => SaveProblem::Incompatible,
+        _ => problem,
     }
 }
 

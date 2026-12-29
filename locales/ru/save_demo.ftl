@@ -16,6 +16,24 @@ save-demo-continue = Продолжить
 save-demo-save = Сохранить
 save-demo-load = Загрузить
 save-demo-quick-label = Быстрое сохранение
+save-demo-saved = Игра сохранена.
+save-demo-saved-copy = Игра сохранена. Прежний файл не удалось прочитать, его копия оставлена.
+save-demo-save-failed = Игра не сохранена. { $reason ->
+    [unreadable] Прежний файл в этой ячейке не читается.
+    [backup_failed] Прежний файл не читается, и сделать его копию не удалось.
+    [write_failed] Файл не записывается. Проверьте свободное место на диске.
+    [cancelled] Место действия сменилось. Сохраните ещё раз.
+   *[other] Причина записана в журнале.
+}
+save-demo-load-failed = { $reason ->
+    [missing] Сохранений ещё нет.
+    [damaged] Сохранение повреждено.
+    [unsupported_version] Сохранение сделано более новой версией игры.
+    [foreign] Сохранение принадлежит другой игре.
+    [incompatible] Эта версия игры не может продолжить с этого сохранения.
+    [cancelled] Место действия сменилось. Загрузите ещё раз.
+   *[other] Сохранение не читается.
+}
 save-demo-language = Язык
 save-demo-language-en = Английский
 save-demo-language-ru = Русский

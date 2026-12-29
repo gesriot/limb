@@ -14,6 +14,24 @@ save-demo-continue = Continue
 save-demo-save = Save
 save-demo-load = Load
 save-demo-quick-label = Quick save
+save-demo-saved = The game is saved.
+save-demo-saved-copy = The game is saved. The older file could not be read, and its copy is kept.
+save-demo-save-failed = The game is not saved. { $reason ->
+    [unreadable] The older file in this slot cannot be read.
+    [backup_failed] The older file cannot be read, and its copy could not be made.
+    [write_failed] The file cannot be written. Check the free space on the disk.
+    [cancelled] The place has changed. Save again.
+   *[other] The reason is in the log.
+}
+save-demo-load-failed = { $reason ->
+    [missing] There is no save yet.
+    [damaged] The save is damaged.
+    [unsupported_version] The save was made by a newer version of the game.
+    [foreign] The save belongs to another game.
+    [incompatible] This version of the game cannot continue from the save.
+    [cancelled] The place has changed. Load again.
+   *[other] The save cannot be read.
+}
 save-demo-language = Language
 save-demo-language-en = English
 save-demo-language-ru = Russian

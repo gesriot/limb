@@ -38,7 +38,7 @@ pub use blueprint::{
 #[cfg(feature = "test-clock")]
 pub use budget::with_fixture_script_clock;
 pub use dialogue::DialogueRuntime;
-pub use game::{GameApi, GameCommand};
+pub use game::{GameApi, GameCommand, SaveOutcome, SaveResult};
 pub use interaction::InteractionTarget;
 pub use navigation::Navigation;
 pub use prefabs::SpawnPrefabs;

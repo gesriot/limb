@@ -424,12 +424,12 @@ fn dialogue_saved_at_the_check_result_restores_without_replaying_and_scene_exit_
     let memories = scene.game.dialogue_memories().clone();
     scene
         .game
-        .apply_game_command(save("dialogue"), &mut scene.files.assets)?;
+        .apply_game_command(&save("dialogue"), &mut scene.files.assets)?;
     scene.step("continue")?;
     scene.step("bye")?;
     scene
         .game
-        .apply_game_command(load("dialogue"), &mut scene.files.assets)?;
+        .apply_game_command(&load("dialogue"), &mut scene.files.assets)?;
     assert_eq!(scene.game.dialogue(), before.as_ref());
     assert_eq!(scene.game.dialogue_memories(), &memories);
     scene.step("continue")?;
@@ -440,14 +440,14 @@ fn dialogue_saved_at_the_check_result_restores_without_replaying_and_scene_exit_
     scene.files.write_scene("scenes/room.ron", &target)?;
     let unchanged = scene.game.dialogue_memories().clone();
     scene.game.apply_game_command(
-        change("scenes/room.ron", "Arrival")?,
+        &change("scenes/room.ron", "Arrival")?,
         &mut scene.files.assets,
     )?;
     assert!(scene.game.dialogue().is_none());
     assert_eq!(scene.game.dialogue_memories(), &unchanged);
     scene
         .game
-        .apply_game_command(GameCommand::NewGame, &mut scene.files.assets)?;
+        .apply_game_command(&GameCommand::NewGame, &mut scene.files.assets)?;
     assert!(scene.game.dialogue().is_none());
     assert!(scene.game.dialogue_memories().is_empty());
     Ok(())
@@ -555,7 +555,7 @@ fn journal_effects_and_lua_localization_are_persistent_and_new_game_resets_them(
     let saved = scene.game.journal().clone();
     scene
         .game
-        .apply_game_command(save("journal"), &mut scene.files.assets)?;
+        .apply_game_command(&save("journal"), &mut scene.files.assets)?;
     scene.step("revert-journal")?;
     assert_ne!(scene.game.journal(), &saved);
     // Journal belongs to the game, not a particular scene.
@@ -566,19 +566,19 @@ fn journal_effects_and_lua_localization_are_persistent_and_new_game_resets_them(
         .write_scene("scenes/journal-room.ron", &destination)?;
     let before = scene.game.journal().clone();
     scene.game.apply_game_command(
-        change("scenes/journal-room.ron", "Arrival")?,
+        &change("scenes/journal-room.ron", "Arrival")?,
         &mut scene.files.assets,
     )?;
     assert_eq!(scene.game.journal(), &before);
     scene
         .game
-        .apply_game_command(load("journal"), &mut scene.files.assets)?;
+        .apply_game_command(&load("journal"), &mut scene.files.assets)?;
     assert_eq!(scene.game.journal(), &saved);
     scene.step("switch-journal-language")?;
     scene.step("revert-journal")?;
     scene
         .game
-        .apply_game_command(GameCommand::NewGame, &mut scene.files.assets)?;
+        .apply_game_command(&GameCommand::NewGame, &mut scene.files.assets)?;
     assert_eq!(scene.game.journal(), &Journal::default());
     Ok(())
 }

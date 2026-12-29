@@ -187,7 +187,30 @@ local function bindings(panel)
     end
 end
 
-local function menu(ui)
+-- What has become of a request to save or load. The request itself only says
+-- that the game has heard it.
+local function take_save_results(self)
+    for _, result in ipairs(Game.take_save_results()) do
+        if result.status == "failed" then
+            self.save_notice = Loc.t("village-" .. result.operation .. "-failed", { reason = result.reason })
+        elseif result.operation == "save" then
+            self.save_notice = Loc.t(if result.backup_created then "village-saved-copy" else "village-saved")
+        end
+        self.save_notice_for = 3
+    end
+end
+
+-- The pause menu shows the notice itself; time stands still there.
+local function fade_save_notice(self, dt)
+    if self.save_notice then
+        self.save_notice_for -= dt
+        if self.save_notice_for <= 0 then
+            self.save_notice = nil
+        end
+    end
+end
+
+local function menu(self, ui)
     local panel = ui:panel("pause", "center", 400)
     panel:text(Loc.t("village-paused"))
     if button(panel, "continue", Loc.t("village-continue")) then
@@ -200,6 +223,9 @@ local function menu(ui)
     end
     if button(panel, "load", Loc.t("village-load")) then
         Game.load("quick")
+    end
+    if self.save_notice then
+        panel:text(self.save_notice)
     end
 
     panel:text(Loc.t("village-name"))
@@ -347,16 +373,14 @@ local function close_inventory()
     set_menu(false)
 end
 
-local function fallen_menu(self, ui)
-    -- Reading the slots once is enough: nothing saves while this is shown.
-    self.last_save = self.last_save or Game.list_saves()[1] or {}
+local function fallen_menu(ui)
+    local save = Game.list_saves()[1]
     local panel = ui:panel("fallen", "center", 360)
     panel:text(Loc.t("village-fallen"))
-    local slot = self.last_save.slot
-    if slot == nil then
+    if save == nil then
         panel:text(Loc.t("village-no-save"))
     elseif button(panel, "load-last", Loc.t("village-load-last")) then
-        Game.load(slot)
+        Game.load(save.slot)
     end
     if button(panel, "new-game", Loc.t("village-new-game")) then
         Game.new_game()
@@ -463,6 +487,7 @@ return {
                 Game.state.foe = nil
             end
         end
+        fade_save_notice(self, dt)
         self.fallen_for = if health() > 0 then 0 else (self.fallen_for or 0) + dt
         if Input.action_just_pressed("advance_hour") then
             Clock.advance(1)
@@ -479,6 +504,7 @@ return {
         elseif Input.is_key_just_pressed("F9") then
             Game.load("quick")
         end
+        take_save_results(self)
         if Game.focus_lost() and alive then
             set_paused(true)
         end
@@ -488,9 +514,12 @@ return {
                 set_paused(false)
                 hud(ui)
             else
-                menu(ui)
+                menu(self, ui)
             end
             return
+        end
+        if self.save_notice then
+            ui:panel("save-notice", "top", 360):text(self.save_notice)
         end
 
         if not alive then
@@ -503,7 +532,7 @@ return {
             local fallen = (self.fallen_for or 0) > 1.6
             set_menu(fallen)
             if fallen then
-                fallen_menu(self, ui)
+                fallen_menu(ui)
             else
                 hud(ui)
             end

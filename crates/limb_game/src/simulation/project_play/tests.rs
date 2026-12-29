@@ -69,6 +69,7 @@ fn change(path: &str, spawn: &str) -> Result<GameCommand> {
 
 fn save(slot: &str) -> GameCommand {
     GameCommand::Save {
+        request: 0,
         slot: slot.to_owned(),
         label: Some("Деревня, день 3".into()),
     }
@@ -76,6 +77,7 @@ fn save(slot: &str) -> GameCommand {
 
 fn load(slot: &str) -> GameCommand {
     GameCommand::Load {
+        request: 0,
         slot: slot.to_owned(),
     }
 }
@@ -120,9 +122,9 @@ fn project_clock_survives_scene_changes_and_new_game_resets_it() -> Result<()> {
     simulation.context_mut().game.clock.advance(15.0)?;
     let advanced = simulation.clock().snapshot();
     assert_eq!(advanced.day, 4);
-    simulation.apply_game_command(change("scenes/house.ron", "Arrival")?, &mut f.assets)?;
+    simulation.apply_game_command(&change("scenes/house.ron", "Arrival")?, &mut f.assets)?;
     assert_eq!(simulation.clock().snapshot(), advanced);
-    simulation.apply_game_command(GameCommand::NewGame, &mut f.assets)?;
+    simulation.apply_game_command(&GameCommand::NewGame, &mut f.assets)?;
     assert_eq!(simulation.clock().snapshot(), initial);
     Ok(())
 }
@@ -153,13 +155,13 @@ fn loading_restores_the_same_sky_light_and_unmodified_authored_pose() -> Result<
         .advance(4.0 + 31.25 / 3600.0)?;
     let snapshot = simulation.clock().snapshot();
     let before = simulation.day_cycle_sample().context("daytime sample")?;
-    simulation.apply_game_command(save("sky"), &mut f.assets)?;
+    simulation.apply_game_command(&save("sky"), &mut f.assets)?;
     simulation.context_mut().game.clock.advance(12.0)?;
     let night = simulation.day_cycle_sample().context("nighttime sample")?;
     assert_ne!(before.direction, night.direction);
     assert_ne!(before.environment, night.environment);
 
-    simulation.apply_game_command(load("sky"), &mut f.assets)?;
+    simulation.apply_game_command(&load("sky"), &mut f.assets)?;
     let restored = simulation.day_cycle_sample().context("restored sample")?;
     assert_eq!(simulation.clock().snapshot(), snapshot);
     assert_eq!(restored.direction, before.direction);
@@ -210,22 +212,25 @@ fn absent_spawn_malformed_slot_and_foreign_slot_do_not_replace_the_world() -> Re
         .facts
         .set("guard_seen", Fact::Bool(true))?;
     assert!(matches!(
-        simulation.apply_game_command(change("scenes/no-point.ron", "Arrival")?, &mut f.assets),
+        simulation.apply_game_command(&change("scenes/no-point.ron", "Arrival")?, &mut f.assets),
         Err(SimulationError::SpawnPoint { .. })
     ));
     assert!(
         simulation
-            .apply_game_command(change("scenes/no-file.ron", "Arrival")?, &mut f.assets)
+            .apply_game_command(&change("scenes/no-file.ron", "Arrival")?, &mut f.assets)
             .is_err()
     );
     assert!(
         simulation
-            .apply_game_command(change("scenes/no-point.ron#bad", "Arrival")?, &mut f.assets)
+            .apply_game_command(
+                &change("scenes/no-point.ron#bad", "Arrival")?,
+                &mut f.assets
+            )
             .is_err()
     );
     assert_eq!(simulation.scene_revision(), 0);
 
-    simulation.apply_game_command(save("temporary"), &mut f.assets)?;
+    simulation.apply_game_command(&save("temporary"), &mut f.assets)?;
     assert_eq!(f.store.list()?[0].label.as_deref(), Some("Деревня, день 3"));
     let path = f.slots.join("slot-temporary.ron");
     let mut bad_scene = f.store.load("temporary")?;
@@ -244,26 +249,26 @@ fn absent_spawn_malformed_slot_and_foreign_slot_do_not_replace_the_world() -> Re
     fs::write(&path, old_version)?;
     assert!(
         simulation
-            .apply_game_command(load("temporary"), &mut f.assets)
+            .apply_game_command(&load("temporary"), &mut f.assets)
             .is_err()
     );
     assert!(
         f.store.list()?.is_empty(),
         "slots with the wrong version are omitted"
     );
-    simulation.apply_game_command(save("temporary"), &mut f.assets)?;
+    simulation.apply_game_command(&save("temporary"), &mut f.assets)?;
 
     let foreign = SlotStore::new(f.slots.clone(), "another-project".into());
     foreign.save("foreign", None, &f.store.load("temporary")?)?;
     assert!(
         simulation
-            .apply_game_command(load("foreign"), &mut f.assets)
+            .apply_game_command(&load("foreign"), &mut f.assets)
             .is_err()
     );
     fs::write(&path, b"not valid RON")?;
     assert!(
         simulation
-            .apply_game_command(load("temporary"), &mut f.assets)
+            .apply_game_command(&load("temporary"), &mut f.assets)
             .is_err()
     );
     assert_eq!(simulation.scene_revision(), 0);
@@ -286,7 +291,7 @@ fn new_game_at_tick_boundary_discards_visited_scenes_and_script_state() -> Resul
     tagged(&mut house, "Arrival")?;
     f.write_scene("scenes/house.ron", &house)?;
     let mut simulation = f.simulation(source);
-    simulation.apply_game_command(change("scenes/house.ron", "Arrival")?, &mut f.assets)?;
+    simulation.apply_game_command(&change("scenes/house.ron", "Arrival")?, &mut f.assets)?;
     simulation
         .context_mut()
         .game
@@ -388,13 +393,13 @@ fn scene_enter_precedes_update_and_only_runs_for_transitions() -> Result<()> {
         Some(&Fact::Number(0.0))
     );
 
-    simulation.apply_game_command(change("scenes/house.ron", "Arrival")?, &mut f.assets)?;
+    simulation.apply_game_command(&change("scenes/house.ron", "Arrival")?, &mut f.assets)?;
     simulation.tick(DT, &f.assets)?;
     assert_eq!(
         simulation.facts().get("x_seen_in_update")?,
         Some(&Fact::Number(7.0))
     );
-    simulation.apply_game_command(save("inside"), &mut f.assets)?;
+    simulation.apply_game_command(&save("inside"), &mut f.assets)?;
     let marker = house
         .entity_by_uuid(house.find_by_name("Arrival").context("fixture arrival")?)
         .context("fixture marker entity")?;
@@ -407,7 +412,7 @@ fn scene_enter_precedes_update_and_only_runs_for_transitions() -> Result<()> {
     )?;
     f.write_scene("scenes/house.ron", &house)?;
 
-    simulation.apply_game_command(change("scenes/main.ron", "Arrival")?, &mut f.assets)?;
+    simulation.apply_game_command(&change("scenes/main.ron", "Arrival")?, &mut f.assets)?;
     simulation.tick(DT, &f.assets)?;
     assert_eq!(
         simulation.facts().get("x_seen_in_update")?,
@@ -420,7 +425,7 @@ fn scene_enter_precedes_update_and_only_runs_for_transitions() -> Result<()> {
         "resumed street did not rerun on_start"
     );
 
-    simulation.apply_game_command(load("inside"), &mut f.assets)?;
+    simulation.apply_game_command(&load("inside"), &mut f.assets)?;
     simulation.tick(DT, &f.assets)?;
     assert_eq!(
         simulation.facts().get("x_seen_in_update")?,
@@ -464,7 +469,7 @@ fn runtime_does_not_discard_the_current_view_for_a_broken_target_camera() -> Res
     simulation.require_runtime_camera();
     for path in ["scenes/no-camera.ron", "scenes/bad-camera.ron"] {
         assert!(matches!(
-            simulation.apply_game_command(change(path, "Arrival")?, &mut f.assets),
+            simulation.apply_game_command(&change(path, "Arrival")?, &mut f.assets),
             Err(SimulationError::InvalidSnapshot(_))
         ));
         assert_eq!(simulation.scene_revision(), 0);
@@ -589,7 +594,7 @@ fn restore_of_a_contact_fixture_agrees_with_continuation_and_repeats_bitwise() -
     );
     let at_save = motion(&simulation, id)?;
     let accumulator = simulation.accumulator;
-    simulation.apply_game_command(save("determinism"), &mut f.assets)?;
+    simulation.apply_game_command(&save("determinism"), &mut f.assets)?;
     let track = |sim: &mut Simulation, assets: &AssetServer| -> Result<Vec<Motion>> {
         (0..16)
             .map(|frame| {
@@ -602,7 +607,7 @@ fn restore_of_a_contact_fixture_agrees_with_continuation_and_repeats_bitwise() -
     let straight = track(&mut simulation, &f.assets)?;
     let mut runs = Vec::new();
     for _ in 0..2 {
-        simulation.apply_game_command(load("determinism"), &mut f.assets)?;
+        simulation.apply_game_command(&load("determinism"), &mut f.assets)?;
         assert_eq!(simulation.accumulator.to_bits(), accumulator.to_bits());
         assert_eq!(motion(&simulation, id)?.bits(), at_save.bits());
         runs.push(track(&mut simulation, &f.assets)?);
@@ -696,7 +701,7 @@ fn save_and_restore_preserves_an_airborne_character() -> Result<()> {
         .character_motion(player)
         .context("character in physics world")?;
     assert!(!at_save.grounded && at_save.vertical_velocity > 1.0);
-    sim.apply_game_command(save("airborne"), &mut f.assets)?;
+    sim.apply_game_command(&save("airborne"), &mut f.assets)?;
     let saved = f.store.load("airborne")?;
     assert_eq!(
         saved.scenes[&saved.active_scene].characters.get(&id),
@@ -709,7 +714,7 @@ fn save_and_restore_preserves_an_airborne_character() -> Result<()> {
         .scene()
         .world_position_now(player)
         .context("position after continuation")?;
-    sim.apply_game_command(load("airborne"), &mut f.assets)?;
+    sim.apply_game_command(&load("airborne"), &mut f.assets)?;
     let restored = sim
         .scene()
         .entity_by_uuid(id)
@@ -786,10 +791,10 @@ fn scripts_switch_components_off_and_a_slot_keeps_them_off() -> Result<()> {
     }
     assert!(!sim.is_script_faulted(switch));
     check(&sim)?;
-    sim.apply_game_command(save("off"), &mut f.assets)?;
+    sim.apply_game_command(&save("off"), &mut f.assets)?;
     let saved = f.store.load("off")?;
     assert!(saved.scenes[&saved.active_scene].characters.is_empty());
-    sim.apply_game_command(load("off"), &mut f.assets)?;
+    sim.apply_game_command(&load("off"), &mut f.assets)?;
     for _ in 0..5 {
         sim.tick_project_with_input(DT, &mut f.assets, &mut input)?;
     }
@@ -907,7 +912,7 @@ fn lua_post_process_is_restored_with_the_scene_snapshot() -> Result<()> {
     simulation.scene_mut().remove_post_process(camera)?;
     assert_eq!(simulation.scene().post_process(camera), None);
 
-    simulation.apply_game_command(load("look"), &mut f.assets)?;
+    simulation.apply_game_command(&load("look"), &mut f.assets)?;
     let restored = simulation
         .scene()
         .entity_by_uuid(uuid)
@@ -949,7 +954,7 @@ fn silent_game_saves_and_restores_requested_music() -> Result<()> {
     assert_eq!(simulation.active_audio_voices(), 0);
 
     simulation.context_mut().audio.music = Some("audio/other.ogg".parse()?);
-    simulation.apply_game_command(load("with_music"), &mut f.assets)?;
+    simulation.apply_game_command(&load("with_music"), &mut f.assets)?;
     assert_eq!(
         simulation.current_music(),
         Some(&"audio/street.ogg".parse()?)
@@ -962,13 +967,16 @@ fn silent_game_saves_and_restores_requested_music() -> Result<()> {
     let mut old = slot;
     old.music = None;
     f.store.save("old", None, &old)?;
-    simulation.apply_game_command(load("old"), &mut f.assets)?;
+    simulation.apply_game_command(&load("old"), &mut f.assets)?;
     assert_eq!(simulation.current_music(), None);
     Ok(())
 }
 
 #[path = "tests/projectile.rs"]
 mod projectile;
+
+#[path = "tests/saves.rs"]
+mod saves;
 
 #[path = "dialogue_tests.rs"]
 mod dialogue;
@@ -1027,8 +1035,8 @@ fn saved_game_keeps_animator_settings_but_resets_transient_playback() -> Result<
             .name,
         "idle",
     );
-    simulation.apply_game_command(save("animation"), &mut f.assets)?;
-    simulation.apply_game_command(load("animation"), &mut f.assets)?;
+    simulation.apply_game_command(&save("animation"), &mut f.assets)?;
+    simulation.apply_game_command(&load("animation"), &mut f.assets)?;
     let restored = simulation
         .scene()
         .entity_by_uuid(uuid)
@@ -1559,22 +1567,22 @@ return {
             StateValue::Number(0.5)
         ),]))
     );
-    game.apply_game_command(change("scenes/house.ron", "Arrival")?, &mut f.assets)?;
+    game.apply_game_command(&change("scenes/house.ron", "Arrival")?, &mut f.assets)?;
     assert_eq!(
         game.game_inventory("player")
             .context("player")?
             .count("ribbon"),
         2
     );
-    game.apply_game_command(save("items"), &mut f.assets)?;
+    game.apply_game_command(&save("items"), &mut f.assets)?;
     assert_eq!(
         f.store.load("items")?.inventories["pouch"].count("ribbon"),
         2
     );
 
     let mut loaded = f.simulation(Scene::new());
-    loaded.apply_game_command(load("items"), &mut f.assets)?;
-    loaded.apply_game_command(change("scenes/main.ron", "Arrival")?, &mut f.assets)?;
+    loaded.apply_game_command(&load("items"), &mut f.assets)?;
+    loaded.apply_game_command(&change("scenes/main.ron", "Arrival")?, &mut f.assets)?;
     assert!(loaded.scene().entity_by_uuid(authored_uuid).is_none());
     let chest = loaded
         .scene()
@@ -1597,7 +1605,7 @@ return {
         2
     );
 
-    loaded.apply_game_command(GameCommand::NewGame, &mut f.assets)?;
+    loaded.apply_game_command(&GameCommand::NewGame, &mut f.assets)?;
     assert!(
         loaded
             .game_inventory("player")
@@ -1853,14 +1861,14 @@ fn player_equipment_survives_scene_changes_and_roundtrips_slot_v5() -> Result<()
         .get_mut("player")
         .context("player binding")?
         .insert("hand_right".into(), worn.clone());
-    sim.apply_game_command(change("scenes/house.ron", "Arrival")?, &mut f.assets)?;
+    sim.apply_game_command(&change("scenes/house.ron", "Arrival")?, &mut f.assets)?;
     sim.tick_project_with_input(DT, &mut f.assets, &mut InputState::default())?;
     let house_owner = sim
         .scene()
         .entity_by_uuid(house_id)
         .context("house owner")?;
     assert!(mounted_prop(sim.scene(), house_owner).is_some());
-    sim.apply_game_command(save("equipment"), &mut f.assets)?;
+    sim.apply_game_command(&save("equipment"), &mut f.assets)?;
     let persisted = f.store.load("equipment")?;
     assert_eq!(persisted.equipment["player"]["hand_right"], worn);
     let house = &persisted.scenes["scenes/house.ron"].scene;
@@ -1872,21 +1880,21 @@ fn player_equipment_survives_scene_changes_and_roundtrips_slot_v5() -> Result<()
     );
 
     let mut loaded = f.simulation(Scene::new());
-    loaded.apply_game_command(load("equipment"), &mut f.assets)?;
+    loaded.apply_game_command(&load("equipment"), &mut f.assets)?;
     assert_eq!(
         loaded
             .game_equipment("player")
             .context("restored equipment")?["hand_right"],
         worn
     );
-    loaded.apply_game_command(change("scenes/main.ron", "Arrival")?, &mut f.assets)?;
+    loaded.apply_game_command(&change("scenes/main.ron", "Arrival")?, &mut f.assets)?;
     loaded.tick_project_with_input(DT, &mut f.assets, &mut InputState::default())?;
     let street_owner = loaded
         .scene()
         .entity_by_uuid(owner_id)
         .context("street owner")?;
     assert!(mounted_prop(loaded.scene(), street_owner).is_some());
-    loaded.apply_game_command(GameCommand::NewGame, &mut f.assets)?;
+    loaded.apply_game_command(&GameCommand::NewGame, &mut f.assets)?;
     assert!(
         loaded
             .game_equipment("player")

@@ -9,6 +9,24 @@ village-continue = Continue
 village-save = Save
 village-load = Load
 village-quick-label = Quick save
+village-saved = The game is saved.
+village-saved-copy = The game is saved. The older file could not be read, and its copy is kept.
+village-save-failed = The game is not saved. { $reason ->
+    [unreadable] The older file in this slot cannot be read.
+    [backup_failed] The older file cannot be read, and its copy could not be made.
+    [write_failed] The file cannot be written. Check the free space on the disk.
+    [cancelled] The place has changed. Save again.
+   *[other] The reason is in the log.
+}
+village-load-failed = { $reason ->
+    [missing] There is no save yet.
+    [damaged] The save is damaged.
+    [unsupported_version] The save was made by a newer version of the game.
+    [foreign] The save belongs to another game.
+    [incompatible] This version of the game cannot continue from the save.
+    [cancelled] The place has changed. Load again.
+   *[other] The save cannot be read.
+}
 village-language = Language
 village-language-en = English
 village-language-ru = Russian

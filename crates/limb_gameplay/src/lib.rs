@@ -10,6 +10,7 @@ mod facts_catalog;
 mod items;
 mod journal;
 mod navigation;
+mod slot_index;
 mod slots;
 mod snapshot;
 
@@ -18,7 +19,7 @@ pub use dialogue_expr::{
     Effect, EffectAction, EvalContext, Expr, ExpressionError, ExpressionTypes, Reference,
 };
 pub use dialogue_state::{DialogueActive, DialogueCheck, DialogueMemory, DialogueSave};
-pub use error::GameplayError;
+pub use error::{GameplayError, SaveProblem};
 pub use facts::{Fact, Facts};
 pub use facts_catalog::{FACTS_FILE, FactType, FactsCatalog, FactsError, JournalGroupDefinition};
 pub use items::{
@@ -27,6 +28,10 @@ pub use items::{
 };
 pub use journal::{Journal, JournalContent, JournalEntry, JournalError, JournalStatus};
 pub use navigation::{NavigationError, Schedule, ScheduleEntry, WaypointProblem, Waypoints};
+pub use slot_index::{SlotIndex, SlotStatus};
+#[cfg(feature = "test-reads")]
+#[doc(hidden)]
+pub use slots::slots_decoded_on_this_thread;
 pub use slots::{SaveInfo, SlotStore, validate_slot};
 pub use snapshot::{
     BodyVelocity, GameSnapshot, PLAYER_EQUIPMENT, PLAYER_INVENTORY, ResidentSave, SceneSnapshot,

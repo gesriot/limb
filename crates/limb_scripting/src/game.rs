@@ -1,9 +1,9 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 use limb_assets::AssetPath;
 use limb_gameplay::{
-    Clock, Fact, Facts, FactsCatalog, ItemCatalog, Journal, SlotStore, new_game_equipment,
-    new_game_inventories, validate_slot,
+    Clock, Fact, Facts, FactsCatalog, ItemCatalog, Journal, SaveProblem, SlotIndex,
+    new_game_equipment, new_game_inventories, validate_slot,
 };
 use limb_scene::{EquipmentSlots, Inventory};
 use mlua::{Lua, Table, Value};
@@ -13,11 +13,55 @@ use crate::api::{read_context, with_context};
 /// Game operations that can only be applied at the end of a simulation tick.
 #[derive(Debug, PartialEq, Eq)]
 pub enum GameCommand {
-    Save { slot: String, label: Option<String> },
-    Load { slot: String },
-    ChangeScene { path: AssetPath, spawn: String },
+    Save {
+        request: u64,
+        slot: String,
+        label: Option<String>,
+    },
+    Load {
+        request: u64,
+        slot: String,
+    },
+    ChangeScene {
+        path: AssetPath,
+        spawn: String,
+    },
     NewGame,
 }
+
+impl GameCommand {
+    /// How a request to save or load has ended. Other requests have no result.
+    pub fn result(&self, outcome: Result<SaveOutcome, SaveProblem>) -> Option<SaveResult> {
+        let (operation, request, slot) = match self {
+            Self::Save { request, slot, .. } => ("save", *request, slot),
+            Self::Load { request, slot } => ("load", *request, slot),
+            Self::ChangeScene { .. } | Self::NewGame => return None,
+        };
+        Some(SaveResult {
+            request,
+            operation,
+            slot: slot.clone(),
+            outcome,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SaveOutcome {
+    /// The slot held a file that could not be loaded, and its copy was kept.
+    pub backup_created: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SaveResult {
+    pub request: u64,
+    pub operation: &'static str,
+    pub slot: String,
+    pub outcome: Result<SaveOutcome, SaveProblem>,
+}
+
+/// A game that never takes its results must not collect them forever.
+const MAX_SAVE_RESULTS: usize = 256;
 
 /// Host-owned gameplay state lent to the VM together with the script phase.
 pub struct GameApi {
@@ -26,7 +70,11 @@ pub struct GameApi {
     pub catalog: FactsCatalog,
     pub journal: Journal,
     pub commands: Vec<GameCommand>,
-    pub store: Option<SlotStore>,
+    pub saves: Option<SlotIndex>,
+    /// Not a part of the saved world: a loaded game has asked for nothing yet.
+    pub save_results: VecDeque<SaveResult>,
+    /// Numbers are not used again while the program runs.
+    pub last_save_request: u64,
     pub items: ItemCatalog,
     pub inventories: BTreeMap<String, Inventory>,
     pub equipment: BTreeMap<String, EquipmentSlots>,
@@ -42,7 +90,9 @@ impl Default for GameApi {
             catalog: FactsCatalog::default(),
             journal: Journal::default(),
             commands: Vec::new(),
-            store: None,
+            saves: None,
+            save_results: VecDeque::new(),
+            last_save_request: 0,
             items: ItemCatalog::default(),
             inventories: new_game_inventories(),
             equipment: new_game_equipment(),
@@ -55,6 +105,13 @@ impl Default for GameApi {
 impl GameApi {
     pub fn pending_equipment_changes(&self) -> bool {
         !self.equipment_changes.is_empty()
+    }
+
+    pub fn add_save_result(&mut self, result: SaveResult) {
+        if self.save_results.len() == MAX_SAVE_RESULTS {
+            self.save_results.pop_front();
+        }
+        self.save_results.push_back(result);
     }
 }
 
@@ -142,13 +199,11 @@ pub(crate) fn install_game_api(lua: &Lua) -> mlua::Result<Table> {
                     label.to_str().map(|label| label.to_owned())
                 })
                 .transpose()?;
-            queue(
-                lua,
-                GameCommand::Save {
-                    slot: slot.to_owned(),
-                    label,
-                },
-            )
+            queue_save_request(lua, |request| GameCommand::Save {
+                request,
+                slot: slot.to_owned(),
+                label,
+            })
         })?,
     )?;
     game.raw_set(
@@ -157,12 +212,47 @@ pub(crate) fn install_game_api(lua: &Lua) -> mlua::Result<Table> {
             let slot = string_argument(slot, "save slot")?;
             let slot = slot.to_str()?;
             validate_slot(&slot).map_err(mlua::Error::external)?;
-            queue(
-                lua,
-                GameCommand::Load {
-                    slot: slot.to_owned(),
-                },
-            )
+            queue_save_request(lua, |request| GameCommand::Load {
+                request,
+                slot: slot.to_owned(),
+            })
+        })?,
+    )?;
+    game.raw_set(
+        "take_save_results",
+        lua.create_function(|lua, ()| {
+            let results = with_context(lua, |ctx| Ok(std::mem::take(&mut ctx.game.save_results)))?;
+            let list = lua.create_table_with_capacity(results.len(), 0)?;
+            for (index, result) in results.into_iter().enumerate() {
+                let row = lua.create_table_with_capacity(0, 6)?;
+                row.raw_set("request_id", result.request)?;
+                row.raw_set("operation", result.operation)?;
+                row.raw_set("slot", result.slot)?;
+                let status = if result.outcome.is_ok() {
+                    "ok"
+                } else {
+                    "failed"
+                };
+                row.raw_set("status", status)?;
+                row.raw_set("reason", result.outcome.err().map(SaveProblem::code))?;
+                let backup_created = result.outcome.is_ok_and(|outcome| outcome.backup_created);
+                row.raw_set("backup_created", backup_created)?;
+                list.raw_set(index + 1, row)?;
+            }
+            Ok(list)
+        })?,
+    )?;
+    game.raw_set(
+        "save_status",
+        lua.create_function(|lua, slot: Value| {
+            let slot = string_argument(slot, "save slot")?;
+            let slot = slot.to_str()?;
+            with_context(lua, |ctx| {
+                let saves = save_index(&mut ctx.game)?;
+                saves.request_check();
+                let status = saves.status(&slot).map_err(mlua::Error::external)?;
+                Ok(status.code())
+            })
         })?,
     )?;
     game.raw_set(
@@ -193,10 +283,10 @@ pub(crate) fn install_game_api(lua: &Lua) -> mlua::Result<Table> {
     game.raw_set(
         "list_saves",
         lua.create_function(|lua, ()| {
-            read_context(lua, |ctx| {
-                let saves = save_store(&ctx.game)?
-                    .list()
-                    .map_err(mlua::Error::external)?;
+            with_context(lua, |ctx| {
+                let index = save_index(&mut ctx.game)?;
+                index.request_check();
+                let saves = index.ready();
                 let list = lua.create_table_with_capacity(saves.len(), 0)?;
                 for (index, save) in saves.into_iter().enumerate() {
                     let row = lua.create_table_with_capacity(0, 4)?;
@@ -215,8 +305,8 @@ pub(crate) fn install_game_api(lua: &Lua) -> mlua::Result<Table> {
         lua.create_function(|lua, slot: Value| {
             let slot = string_argument(slot, "save slot")?;
             let slot = slot.to_str()?;
-            read_context(lua, |ctx| {
-                save_store(&ctx.game)?
+            with_context(lua, |ctx| {
+                save_index(&mut ctx.game)?
                     .delete(&slot)
                     .map_err(mlua::Error::external)
             })
@@ -245,16 +335,25 @@ fn queue(lua: &Lua, command: GameCommand) -> mlua::Result<()> {
     })
 }
 
-fn save_store(game: &GameApi) -> mlua::Result<&SlotStore> {
-    game.store
-        .as_ref()
+fn queue_save_request(lua: &Lua, command: impl FnOnce(u64) -> GameCommand) -> mlua::Result<u64> {
+    with_context(lua, |ctx| {
+        ctx.game.last_save_request += 1;
+        let request = ctx.game.last_save_request;
+        ctx.game.commands.push(command(request));
+        Ok(request)
+    })
+}
+
+fn save_index(game: &mut GameApi) -> mlua::Result<&mut SlotIndex> {
+    game.saves
+        .as_mut()
         .ok_or_else(|| mlua::Error::runtime("this game has no project save directory"))
 }
 
 #[cfg(test)]
 mod tests {
     use anyhow::Result;
-    use limb_gameplay::{GameSnapshot, SceneSnapshot, StateValue};
+    use limb_gameplay::{GameSnapshot, SceneSnapshot, SlotStore, StateValue};
     use limb_scene::{Scene, SceneFile};
 
     use crate::ScriptContext;
@@ -298,7 +397,9 @@ mod tests {
         let lua = Lua::new();
         install_game_api(&lua)?;
         let mut context = ScriptContext::new(Scene::new());
-        context.game.store = Some(store.clone());
+        let mut saves = SlotIndex::new(store.clone());
+        saves.wait();
+        context.game.saves = Some(saves);
         lua.set_app_data(Some(context));
         lua.load(
             r#"
@@ -306,8 +407,11 @@ mod tests {
             assert(#saves == 1)
             assert(saves[1].slot == "quick" and saves[1].label == "Деревня")
             assert(saves[1].scene == "scenes/test.ron" and saves[1].saved_at > 0)
+            assert(Game.save_status("quick") == "ready")
             Game.delete_save("quick")
             assert(#Game.list_saves() == 0)
+            assert(Game.save_status("quick") == "missing")
+            assert(not pcall(Game.save_status, "../outside"))
         "#,
         )
         .exec()?;
@@ -382,8 +486,9 @@ mod tests {
             assert(not pcall(Game.save, 10))
             assert(not pcall(Game.change_scene, "../outside.ron", "Start"))
             assert(not pcall(Game.change_scene, "scenes/home.ron#x", "Start"))
-            Game.save("quick", "Деревня")
-            Game.load("quick")
+            assert(Game.save("quick", "Деревня") == 1)
+            assert(Game.load("quick") == 2)
+            assert(#Game.take_save_results() == 0)
             Game.change_scene("scenes/home.ron", "Start")
             Game.new_game()
             Game.state.hook_finished = true
@@ -399,10 +504,12 @@ mod tests {
             ctx.game.commands,
             [
                 GameCommand::Save {
+                    request: 1,
                     slot: "quick".into(),
                     label: Some("Деревня".into())
                 },
                 GameCommand::Load {
+                    request: 2,
                     slot: "quick".into()
                 },
                 GameCommand::ChangeScene {

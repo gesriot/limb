@@ -95,7 +95,30 @@ local function music(self)
     end
 end
 
-local function menu(ui)
+-- What has become of a request to save or load. The request itself only says
+-- that the game has heard it.
+local function take_save_results(self)
+    for _, result in ipairs(Game.take_save_results()) do
+        if result.status == "failed" then
+            self.save_notice = Loc.t("save-demo-" .. result.operation .. "-failed", { reason = result.reason })
+        elseif result.operation == "save" then
+            self.save_notice = Loc.t(if result.backup_created then "save-demo-saved-copy" else "save-demo-saved")
+        end
+        self.save_notice_for = 3
+    end
+end
+
+-- The pause menu shows the notice itself; time stands still there.
+local function fade_save_notice(self, dt)
+    if self.save_notice then
+        self.save_notice_for -= dt
+        if self.save_notice_for <= 0 then
+            self.save_notice = nil
+        end
+    end
+end
+
+local function menu(self, ui)
     local panel = ui:panel("pause", "center", 400)
     panel:text(Loc.t("save-demo-paused"))
     if button(panel, "continue", Loc.t("save-demo-continue")) then
@@ -108,6 +131,9 @@ local function menu(ui)
     end
     if button(panel, "load", Loc.t("save-demo-load")) then
         Game.load("quick")
+    end
+    if self.save_notice then
+        panel:text(self.save_notice)
     end
 
     panel:text(Loc.t("save-demo-name"))
@@ -268,7 +294,8 @@ end
 return {
     on_start = music,
     on_scene_enter = music,
-    on_update = function(self)
+    on_update = function(self, dt)
+        fade_save_notice(self, dt)
         if Input.action_just_pressed("advance_hour") then
             Clock.advance(1)
         end
@@ -277,15 +304,19 @@ return {
         end
     end,
     on_ui = function(self, ui)
+        take_save_results(self)
         local current = Dialogue.current()
         if Game.is_paused() then
             if Settings.rebinding() == nil and Input.action_just_pressed("menu") then
                 set_paused(false)
                 hud(ui)
             else
-                menu(ui)
+                menu(self, ui)
             end
             return
+        end
+        if self.save_notice then
+            ui:panel("save-notice", "top", 360):text(self.save_notice)
         end
 
         if Input.action_just_pressed("journal") then
