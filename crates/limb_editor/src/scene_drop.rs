@@ -1,6 +1,8 @@
 //! Files of the project dropped on the scene: who takes which file, what it
 //! becomes there and where it stands.
 
+use std::path::PathBuf;
+
 use anyhow::{Context, Result, ensure};
 use egui::{Id, Modal, Rect, Ui};
 use glam::Vec3;
@@ -12,6 +14,7 @@ use limb_scene::{AudioSource, Entity, Scene, ScriptComponent, Tag, Transform, Uu
 use crate::{
     asset_browser::AssetKind,
     gizmo::{invert, parent_matrix},
+    import::may_be_imported,
     placement::subtree_entities,
     prefab_editor,
     state::{EditorMode, EditorState},
@@ -21,6 +24,8 @@ use crate::{
 
 /// How far from the camera an object stands when nothing is under the cursor.
 const NOTHING_HIT_M: f32 = 5.0;
+/// Between the objects of one drop, which stand in a row.
+const ROW_GAP_M: f32 = 0.25;
 const SCRIPT: &str = "ScriptComponent";
 const STOP_FIRST: &str = "Stop the game first: files go into the scene only in Edit.";
 const NESTED: &str = "A prefab inside a prefab is not supported.";
@@ -31,6 +36,13 @@ pub(crate) enum DropPlace {
     Viewport,
     /// A row of Hierarchy, or the empty space below the rows.
     Hierarchy(Option<Uuid>),
+}
+
+/// What was let go over Viewport.
+pub(crate) enum Dropped {
+    Asset(AssetPath),
+    /// Files from another program.
+    Files(Vec<PathBuf>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -112,6 +124,82 @@ impl EditorState {
         }
     }
 
+    /// The same for files from outside the project, which are copied first.
+    pub(crate) fn files_answer(&self, files: &[PathBuf]) -> DropAnswer {
+        if self.mode() != EditorMode::Edit {
+            DropAnswer::Refuses(STOP_FIRST)
+        } else if files.iter().any(|file| may_be_imported(file)) {
+            DropAnswer::Takes
+        } else {
+            DropAnswer::Ignores
+        }
+    }
+
+    /// Add new files of the project to the scene, all in one Undo step.
+    /// `objects` are models and prefabs. The first one stands on `point`, or
+    /// at the origin of `parent`, and the others beside it.
+    pub(crate) fn add_files(
+        &mut self,
+        objects: &[AssetPath],
+        parent: Option<Uuid>,
+        point: Option<Vec3>,
+        script: Option<(Uuid, AssetPath)>,
+    ) -> Result<()> {
+        let (before, mut staged) = self.staged_document()?;
+        let parent = parent
+            .or_else(|| self.open_prefab_root())
+            .map(|parent| staged.entity_by_uuid(parent).context("the parent is gone"))
+            .transpose()?;
+        let mut added = Vec::with_capacity(objects.len());
+        let mut row_end = None;
+        for path in objects {
+            let adding = || format!("adding {path} to the scene");
+            let uuid = if AssetKind::of(self.assets.root(), path) == AssetKind::Prefab {
+                self.stage_prefab(&mut staged, path, parent, point.unwrap_or_default())
+                    .with_context(adding)?
+            } else {
+                let model = self.assets.load_gltf_scene(path).with_context(adding)?;
+                let model = self
+                    .assets
+                    .gltf_scene(model)
+                    .context("the loaded glTF blueprint is in the asset cache")?;
+                let entity = staged.instantiate_blueprint(model)?;
+                if let Some(parent) = parent {
+                    staged.set_parent(entity, Some(parent))?;
+                }
+                let uuid = staged.uuid(entity).context("a new object has a UUID")?;
+                if let Some(point) = point {
+                    stand_on(&mut staged, &self.assets, uuid, point).with_context(adding)?;
+                }
+                uuid
+            };
+            let entity = staged
+                .entity_by_uuid(uuid)
+                .context("the new object is in the scene")?;
+            let bounds = drawn_bounds(&mut staged, &self.assets, uuid)?;
+            let origin = origin(&staged, entity)?.x;
+            let (start, end) =
+                bounds.map_or((origin, origin), |bounds| (bounds.min().x, bounds.max().x));
+            let shift = row_end.map_or(0.0, |row_end: f32| row_end + ROW_GAP_M - start);
+            if shift != 0.0 {
+                move_by(&mut staged, entity, Vec3::ZERO, Vec3::X * shift).with_context(adding)?;
+            }
+            row_end = Some(end + shift);
+            added.push(uuid);
+        }
+        if let Some((owner, path)) = script {
+            let owner = staged
+                .entity_by_uuid(owner)
+                .context("the object for the script is gone")?;
+            staged.set_script(owner, ScriptComponent::new(path.to_string()))?;
+        }
+        self.commit_staged(before, staged, None)?;
+        if added.is_empty() {
+            return Ok(());
+        }
+        self.set_selection(added)
+    }
+
     /// A prefab has one root, so a new object of an open one belongs to it.
     pub(crate) fn open_prefab_root(&self) -> Option<Uuid> {
         self.scene_path()
@@ -162,12 +250,7 @@ impl EditorState {
     /// script goes.
     pub(crate) fn attach_script(&mut self, owner: Uuid, path: &AssetPath) -> Result<()> {
         ensure!(self.mode() == EditorMode::Edit, STOP_FIRST);
-        let entity = self.resolve(owner)?;
-        let current = self
-            .scene()
-            .component::<ScriptComponent>(entity)
-            .map(|script| script.path.clone())
-            .unwrap_or_default();
+        let current = self.script_of(owner)?;
         if current == path.to_string() {
             return Ok(());
         }
@@ -179,6 +262,13 @@ impl EditorState {
             path: path.clone(),
         });
         Ok(())
+    }
+
+    /// The script of an object, or nothing.
+    pub(crate) fn script_of(&self, owner: Uuid) -> Result<String> {
+        let entity = self.resolve(owner)?;
+        let script = self.scene().component::<ScriptComponent>(entity);
+        Ok(script.map(|script| script.path.clone()).unwrap_or_default())
     }
 
     /// One Undo step, which also brings the old script and its properties back.

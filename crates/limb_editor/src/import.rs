@@ -20,7 +20,7 @@ mod window;
 
 pub(crate) use uses::Opened;
 use uses::replaceable;
-pub(crate) use window::ImportDialog;
+pub(crate) use window::{ImportDialog, ImportPlace};
 
 const MARKERS: &str = ".markers.ron";
 const PROPS: &str = ".props.ron";
@@ -60,14 +60,14 @@ pub(crate) struct Source {
 enum Found {
     New(Box<Source>),
     /// It is a file of this project already.
-    Present(AssetPath),
+    Present(AssetKind, AssetPath),
 }
 
 /// Files that were chosen or dropped together.
 #[derive(Default)]
 pub(crate) struct Batch {
     sources: Vec<Source>,
-    present: Vec<AssetPath>,
+    present: Vec<(AssetKind, AssetPath)>,
     /// The names of the files that cannot be imported, and why.
     refused: Vec<(String, String)>,
 }
@@ -156,7 +156,7 @@ impl Batch {
         for path in paths {
             match read(path, root) {
                 Ok(Found::New(source)) => batch.sources.push(*source),
-                Ok(Found::Present(address)) => batch.present.push(address),
+                Ok(Found::Present(kind, address)) => batch.present.push((kind, address)),
                 Err(error) => {
                     let name = path.file_name().unwrap_or(path.as_os_str());
                     batch
@@ -196,10 +196,11 @@ fn read(path: &Path, root: &Path) -> Result<Found> {
         .context("its name cannot be the path of an asset; rename it")?;
     if supported_extension(Path::new(name))
         && let (Ok(root), Ok(file)) = (root.canonicalize(), path.canonicalize())
-        && let Ok(relative) = file.strip_prefix(root)
+        && let Ok(relative) = file.strip_prefix(&root)
         && let Some(address) = to_asset_path(relative)
     {
-        return Ok(Found::Present(address));
+        let kind = AssetKind::of(&root, &address);
+        return Ok(Found::Present(kind, address));
     }
     let lower = name.to_ascii_lowercase();
     let address = (!name.starts_with('.') && !name.contains(['#', '\\', ':']))

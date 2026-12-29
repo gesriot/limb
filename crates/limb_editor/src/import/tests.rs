@@ -2,12 +2,12 @@ use std::collections::BTreeMap;
 
 use egui::{Event, Modifiers, RawInput, Shape};
 use glam::Vec3;
-use limb_core::logging::LogBuffer;
-use limb_scene::SceneFile;
+use limb_core::{Aabb, logging::LogBuffer};
+use limb_scene::{PrefabAsset, SceneFile};
 
 use super::{window::ImportEvent, *};
 use crate::{
-    scene_drop::drawn_bounds,
+    scene_drop::{Dropped, drawn_bounds},
     state::{EditorState, Primitive},
     test_models::{box_glb, box_gltf, pack_glb},
     test_window::Window,
@@ -60,13 +60,26 @@ impl Fixture {
     }
 
     fn import(&mut self, folder: &str, files: &[&Path]) -> Option<ImportEvent> {
+        self.drop_at(ImportPlace::Folder(folder.into()), files)
+    }
+
+    fn drop_at(&mut self, place: ImportPlace, files: &[&Path]) -> Option<ImportEvent> {
         let files: Vec<_> = files.iter().map(|file| file.to_path_buf()).collect();
-        self.dialog.start(
-            &files,
-            Path::new(folder),
-            &mut self.state,
-            self.unsaved.clone(),
-        )
+        self.dialog
+            .start(&files, place, &mut self.state, self.unsaved.clone())
+    }
+
+    /// The boxes around the objects at the top of the scene.
+    fn boxes(&self) -> Result<Vec<Aabb>> {
+        let state = &self.state;
+        let mut scene = state.scene().clone_scene(&state.components)?;
+        let roots: Vec<_> = scene.roots().to_vec();
+        let mut boxes = Vec::new();
+        for root in roots {
+            let uuid = scene.uuid(root).context("a root has a UUID")?;
+            boxes.extend(drawn_bounds(&mut scene, &state.assets, uuid)?);
+        }
+        Ok(boxes)
     }
 
     /// Draw the window. Returns its texts and what came of the event.
@@ -728,5 +741,320 @@ fn files_dropped_on_asset_browser_go_to_the_folder_under_them() -> Result<()> {
     assert!(held.says("Stop the game first"));
     assert!(!dropped.says("Stop the game first"));
     assert_eq!(names("audio")?, ["bells", "one.ogg"]);
+    Ok(())
+}
+
+const POINT: Vec3 = Vec3::new(3.0, 2.0, -4.0);
+
+/// A prefab with one cube of a metre, its origin in the middle.
+fn lamp() -> Result<String> {
+    let folder = tempfile::tempdir()?;
+    let mut state = EditorState::with_root(folder.path(), LogBuffer::new(8))?;
+    state.create_entity(None, Some(Primitive::Cube))?;
+    let prefab = PrefabAsset::try_from_scene_file(state.scene_document()?)?;
+    Ok(prefab.to_ron()?)
+}
+
+#[test]
+fn a_model_dropped_on_viewport_is_copied_and_stands_on_the_point() -> Result<()> {
+    let mut fixture = Fixture::new()?;
+    let hero = fixture.hero(&[TALL])?;
+    let empty = fixture.state.scene_document()?;
+    assert!(
+        fixture
+            .drop_at(ImportPlace::Viewport(POINT), &[&hero])
+            .is_none()
+    );
+    assert!(fixture.says("Add to Scene"));
+    assert!(fixture.tree()?.is_empty(), "nothing before the answer");
+    fixture.key(egui::Key::Enter).context("imported")?;
+    let boxes = fixture.boxes()?;
+    assert_eq!(boxes.len(), 1);
+    let foot = boxes[0].center().with_y(boxes[0].min().y);
+    assert!(foot.abs_diff_eq(POINT, 1e-4), "{foot}");
+    let files = fixture.files()?;
+    assert_eq!(files.len(), 3);
+    assert_eq!(fixture.selected().as_deref(), Some("models/hero/hero.gltf"));
+
+    // Undo is about the scene. The files stay.
+    fixture.state.undo_or_redo(false)?;
+    assert_eq!(fixture.state.scene_document()?, empty);
+    assert!(!fixture.state.history_available().0);
+    assert_eq!(fixture.files()?, files);
+
+    // Without the mark the model is only copied. Esc copies nothing.
+    let other = fixture.file("other.glb", box_glb(&[SMALL]))?;
+    fixture.drop_at(ImportPlace::Viewport(POINT), &[&other]);
+    fixture.key(egui::Key::Escape);
+    assert!(!fixture.dialog.is_open());
+    assert_eq!(fixture.files()?, files);
+    fixture.drop_at(ImportPlace::Viewport(POINT), &[&other]);
+    fixture.click("Add to Scene")?;
+    fixture.key(egui::Key::Enter).context("imported")?;
+    assert_eq!(fixture.state.scene_document()?, empty);
+    assert_eq!(fixture.files()?.len(), 4);
+
+    // It is in the project now, so it is added without another copy.
+    let inside = fixture.project.path().join("models/other.glb");
+    fixture.drop_at(ImportPlace::Viewport(POINT), &[&inside]);
+    assert!(fixture.says("models/other.glb is in the project already."));
+    fixture.key(egui::Key::Enter).context("added")?;
+    assert_eq!(fixture.boxes()?.len(), 1);
+    assert_eq!(fixture.files()?.len(), 4);
+    Ok(())
+}
+
+#[test]
+fn several_objects_stand_in_a_row_and_go_with_one_undo() -> Result<()> {
+    let mut fixture = Fixture::new()?;
+    let wide = (Vec3::new(-4.0, 0.0, 0.0), Vec3::new(3.0, 1.0, 1.0));
+    let files = [
+        fixture.file("wide.glb", box_glb(&[wide]))?,
+        fixture.file("small.glb", box_glb(&[SMALL]))?,
+        fixture.file("lamp.prefab.ron", lamp()?)?,
+        fixture.file("tall.glb", box_glb(&[TALL]))?,
+    ];
+    let files: Vec<_> = files.iter().map(PathBuf::as_path).collect();
+    for place in [ImportPlace::Viewport(POINT), ImportPlace::Hierarchy(None)] {
+        let on_point = matches!(place, ImportPlace::Viewport(_));
+        fixture.drop_at(place, &files);
+        fixture.key(egui::Key::Enter);
+        // The second time every name is taken.
+        if fixture.dialog.is_open() {
+            fixture.click("Do the same with the other files")?;
+            fixture.click("Keep Both")?.context("imported")?;
+        }
+        let mut boxes = fixture.boxes()?;
+        assert_eq!(boxes.len(), 4);
+        assert_eq!(fixture.state.selection_ids().count(), 4);
+        boxes.sort_by(|a, b| a.min().x.total_cmp(&b.min().x));
+        for pair in boxes.windows(2) {
+            assert!(pair[0].max().x < pair[1].min().x, "{pair:?}");
+        }
+        if on_point {
+            let foot = boxes[0].center().with_y(boxes[0].min().y);
+            assert!(foot.abs_diff_eq(POINT, 1e-4), "{foot}");
+        }
+        fixture.state.undo_or_redo(false)?;
+        assert!(fixture.state.scene().roots().is_empty());
+        assert!(!fixture.state.history_available().0);
+    }
+    assert_eq!(fixture.files()?.len(), 8);
+    Ok(())
+}
+
+#[test]
+fn files_dropped_on_a_row_belong_to_its_object() -> Result<()> {
+    let mut fixture = Fixture::new()?;
+    fixture.state.create_entity(None, None)?;
+    let row = fixture.state.selected.context("the row")?;
+    let hero = fixture.file("hero.glb", box_glb(&[SMALL]))?;
+    let door = fixture.file("door.luau", "return {}")?;
+    let gate = fixture.file("gate.luau", "return {}")?;
+    let bare = fixture.state.scene_document()?;
+
+    // The model and the script come and go together.
+    fixture.drop_at(ImportPlace::Hierarchy(Some(row)), &[&hero, &door]);
+    assert!(fixture.says("under Entity"));
+    assert!(fixture.says("Attach to Entity"));
+    fixture.key(egui::Key::Enter).context("imported")?;
+    let entity = fixture.state.resolve(row)?;
+    let children = fixture.state.scene().children(entity);
+    assert_eq!(children.map(|children| children.0.len()), Some(1));
+    assert_eq!(fixture.state.script_of(row)?, "scripts/door.luau");
+    let with_door = fixture.state.scene_document()?;
+    fixture.state.undo_or_redo(false)?;
+    assert_eq!(fixture.state.scene_document()?, bare);
+    fixture.state.undo_or_redo(true)?;
+    assert_eq!(fixture.state.scene_document()?, with_door);
+
+    // Another script asks first. Cancel is the answer of Enter, and nothing
+    // is copied by it.
+    let files = fixture.tree()?;
+    fixture.drop_at(ImportPlace::Hierarchy(Some(row)), &[&gate]);
+    fixture.key(egui::Key::Enter);
+    assert!(fixture.says("Replace the script?"));
+    fixture.key(egui::Key::Enter);
+    assert!(fixture.says("Attach to Entity"));
+    assert_eq!(fixture.tree()?, files);
+    fixture.click("Attach to Entity")?;
+    fixture.key(egui::Key::Enter);
+    fixture.click("Replace")?.context("imported")?;
+    assert_eq!(fixture.state.script_of(row)?, "scripts/gate.luau");
+    fixture.state.undo_or_redo(false)?;
+    assert_eq!(fixture.state.scene_document()?, with_door);
+
+    // The script that it has already keeps its properties.
+    let same = fixture.project.path().join("scripts/door.luau");
+    fixture.drop_at(ImportPlace::Hierarchy(Some(row)), &[&same]);
+    fixture.key(egui::Key::Enter).context("nothing to do")?;
+    assert_eq!(fixture.state.scene_document()?, with_door);
+    assert_eq!(fixture.state.history_available(), (true, true));
+
+    // Two scripts are too many for one object, and Viewport has no row.
+    let one = fixture.file("one.luau", "")?;
+    let two = fixture.file("two.luau", "")?;
+    fixture.drop_at(ImportPlace::Hierarchy(Some(row)), &[&one, &two]);
+    assert!(!fixture.says("Attach to"));
+    fixture.key(egui::Key::Escape);
+    fixture.drop_at(ImportPlace::Viewport(POINT), &[&one]);
+    assert!(!fixture.says("Attach to"));
+    assert!(!fixture.says("Add to Scene"));
+    fixture.key(egui::Key::Enter).context("imported")?;
+    assert_eq!(fixture.state.scene_document()?, with_door);
+    Ok(())
+}
+
+#[test]
+fn the_last_folder_of_each_kind_is_offered_again() -> Result<()> {
+    let mut fixture = Fixture::new()?;
+    let hero = fixture.file("hero.glb", box_glb(&[SMALL]))?;
+    let bell = fixture.file("bell.ogg", "")?;
+    fixture
+        .import("people/town", &[&hero])
+        .context("no question")?;
+    let next = fixture.file("next.glb", box_glb(&[SMALL]))?;
+    fixture.drop_at(ImportPlace::Hierarchy(None), &[&next, &bell]);
+    assert!(fixture.says("people/town"));
+    fixture.key(egui::Key::Enter).context("imported")?;
+    assert_eq!(
+        fixture.files()?,
+        [
+            "audio/bell.ogg",
+            "people/town/hero.glb",
+            "people/town/next.glb"
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn an_open_prefab_takes_models_under_its_root_and_only_copies_prefabs() -> Result<()> {
+    let mut fixture = Fixture::new()?;
+    let lamp = lamp()?;
+    let file = lamp.parse_scene()?;
+    fixture.state.load_scene("post.prefab.ron".parse()?, file)?;
+    let before = fixture.state.scene_document()?;
+    let hero = fixture.file("hero.glb", box_glb(&[TALL]))?;
+    let other = fixture.file("lamp.prefab.ron", lamp)?;
+    fixture.drop_at(ImportPlace::Viewport(POINT), &[&hero, &other]);
+    assert!(fixture.says("It is only copied."));
+    fixture.key(egui::Key::Enter).context("imported")?;
+    let scene = fixture.state.scene();
+    let [root] = scene.roots() else {
+        panic!("a prefab has one root");
+    };
+    assert_eq!(scene.children(*root).map(|all| all.0.len()), Some(1));
+    PrefabAsset::try_from_scene_file(fixture.state.scene_document()?)?;
+    fixture.state.undo_or_redo(false)?;
+    assert_eq!(fixture.state.scene_document()?, before);
+    assert_eq!(
+        fixture.files()?,
+        ["models/hero.glb", "prefabs/lamp.prefab.ron"]
+    );
+    Ok(())
+}
+
+#[test]
+fn files_that_cannot_be_added_do_not_stay_in_the_project() -> Result<()> {
+    let mut fixture = Fixture::new()?;
+    fixture.asset("models/hero.glb", box_glb(&[SMALL]))?;
+    let address: AssetPath = "models/hero.glb".parse()?;
+    fixture.state.import_gltf(&address, None, None)?;
+    let scene = fixture.state.scene_document()?;
+    let files = fixture.tree()?;
+    let hero = fixture.file("hero.glb", box_glb(&[TALL]))?;
+    let broken = fixture.file("lamp.prefab.ron", "(version: 1, entities: [])")?;
+    fixture.drop_at(ImportPlace::Viewport(POINT), &[&hero, &broken]);
+    fixture.key(egui::Key::Enter);
+    assert!(fixture.click("Replace")?.is_none());
+    assert!(fixture.says("Nothing was imported"));
+    assert!(fixture.says("lamp.prefab.ron"));
+    assert_eq!(fixture.tree()?, files);
+    // The scene is back to the model that is on the disk again.
+    assert_eq!(fixture.state.scene_document()?, scene);
+    assert_eq!(heights(&mut fixture)?, [1.0]);
+    fixture.key(egui::Key::Escape);
+
+    // The next import under a name that failed shows its own contents.
+    let nobody = fixture.file("a/new.glb", box_glb(&[SMALL]))?;
+    fixture.drop_at(ImportPlace::Viewport(POINT), &[&nobody, &broken]);
+    fixture.key(egui::Key::Enter);
+    assert!(fixture.says("Nothing was imported"));
+    fixture.key(egui::Key::Escape);
+    assert_eq!(fixture.tree()?, files);
+    let new = fixture.file("b/new.glb", box_glb(&[TALL]))?;
+    fixture.drop_at(ImportPlace::Viewport(POINT), &[&new]);
+    fixture.key(egui::Key::Enter).context("imported")?;
+    assert_eq!(heights(&mut fixture)?, [1.0, 5.0]);
+    Ok(())
+}
+
+#[test]
+fn files_dropped_on_the_scene_open_one_window_without_the_focus() -> Result<()> {
+    let mut fixture = Fixture::new()?;
+    fixture.state.create_entity(None, None)?;
+    let row_uuid = fixture.state.selected.context("the row")?;
+    fixture.state.rename_entity(row_uuid, "Gatekeeper".into())?;
+    // Then Inspector does not repeat the name.
+    fixture.state.select_from_viewport(None)?;
+    let hero = fixture.file("hero.glb", box_glb(&[SMALL]))?;
+    let bell = fixture.file("bell.ogg", "")?;
+    let sketch = fixture.file("hero.fbx", "")?;
+    let folder = fixture.outside.path().to_owned();
+    let before = fixture.tree()?;
+    let state = &mut fixture.state;
+    let mut window = Window::new();
+    window.focused = false;
+    window.frame(state, vec![]);
+    let picture = window.frame(state, vec![]);
+    let (viewport, row) = (picture.viewport()?, picture.text("Gatekeeper")?);
+
+    let (held, _) = window.drop_files(state, &[hero.clone(), bell], viewport);
+    assert!(held.framed_at(viewport));
+    let (dropped, place) = window.dock.take_viewport_drop().context("the drop")?;
+    assert!(
+        (place - glam::Vec2::new(0.5, 0.6)).length() < 0.05,
+        "{place}"
+    );
+    let Dropped::Files(files) = dropped else {
+        panic!("files from outside");
+    };
+    assert_eq!(files.len(), 2);
+    window.dock.import_at(files, POINT);
+    for _ in 0..3 {
+        window.frame(state, vec![]);
+    }
+    let picture = window.frame(state, vec![]);
+    assert!(picture.says("Add to Scene") && picture.says("bell.ogg"));
+    window.key(state, egui::Key::Escape);
+
+    let (held, dropped) = window.drop_files(state, std::slice::from_ref(&hero), row);
+    assert!(held.framed_at(row));
+    assert!(!held.framed_at(viewport));
+    assert!(dropped.says("under Gatekeeper"));
+    window.key(state, egui::Key::Escape);
+
+    // A place is not framed for what cannot be imported, but the window says
+    // what to do about it.
+    for (file, reason) in [(sketch, "Blender"), (folder, "a folder")] {
+        let (held, dropped) = window.drop_files(state, &[file], row);
+        assert!(!held.framed_at(row), "{reason}");
+        assert!(dropped.says(reason), "{reason}");
+        window.key(state, egui::Key::Escape);
+    }
+
+    state.play()?;
+    window.frame(state, vec![]);
+    for place in [viewport, row] {
+        let (held, dropped) = window.drop_files(state, std::slice::from_ref(&hero), place);
+        assert!(!held.framed_at(place));
+        assert!(held.says("Stop the game first"));
+        assert!(!dropped.says("Add to Scene"));
+        assert!(window.dock.take_viewport_drop().is_none());
+    }
+    state.stop();
+    assert!(state.resolve(row_uuid).is_ok());
+    assert_eq!(fixture.tree()?, before);
     Ok(())
 }

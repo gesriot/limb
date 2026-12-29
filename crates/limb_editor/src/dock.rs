@@ -22,12 +22,12 @@ use crate::{
     game_state,
     gizmo::{HandleViewport, ViewportGizmo, target_aspect},
     hierarchy::{Hierarchy, HierarchyAction},
-    import::OutsideFiles,
+    import::{ImportPlace, OutsideFiles},
     inspector,
     layout::Panels,
     navigation_view::NavigationView,
     new_file::NewFile,
-    scene_drop::{DropAnswer, DropPlace},
+    scene_drop::{DropAnswer, DropPlace, Dropped},
     state::{EditorMode, EditorState},
     stats::StatsPanel,
     terrain::{self, BrushViewport},
@@ -94,11 +94,11 @@ pub struct EditorDock {
     blueprint: BlueprintEditor,
     dialogue: DialogueEditor,
     /// A file dropped in Viewport, and where: from (0, 0) to (1, 1).
-    asset_drop: Option<(limb_assets::AssetPath, Vec2)>,
+    viewport_drop: Option<(Dropped, Vec2)>,
     /// The folder for the files that the author is about to choose.
     import_folder: Option<PathBuf>,
-    /// Files from outside, and the folder of the project they go to.
-    import_files: Option<(Vec<PathBuf>, PathBuf)>,
+    /// Files from outside, and where they were dropped.
+    import_files: Option<(Vec<PathBuf>, ImportPlace)>,
     /// What stopped the last export.
     export_problems: Vec<ProjectProblem>,
 }
@@ -349,7 +349,7 @@ impl EditorDock {
             stats_panel: StatsPanel::default(),
             blueprint: BlueprintEditor::default(),
             dialogue: DialogueEditor::default(),
-            asset_drop: None,
+            viewport_drop: None,
             import_folder: None,
             import_files: None,
             export_problems: Vec::new(),
@@ -384,8 +384,13 @@ impl EditorDock {
         std::mem::take(&mut self.navigation.scroll)
     }
 
-    pub(crate) fn take_asset_drop(&mut self) -> Option<(limb_assets::AssetPath, Vec2)> {
-        self.asset_drop.take()
+    pub(crate) fn take_viewport_drop(&mut self) -> Option<(Dropped, Vec2)> {
+        self.viewport_drop.take()
+    }
+
+    /// Ask about files that were let go over this point of the world.
+    pub(crate) fn import_at(&mut self, files: Vec<PathBuf>, point: glam::Vec3) {
+        self.import_files = Some((files, ImportPlace::Viewport(point)));
     }
 
     /// Let `pick` choose files after a click on Import.
@@ -393,7 +398,7 @@ impl EditorDock {
         if let Some(folder) = self.import_folder.take() {
             let files = pick();
             if !files.is_empty() {
-                self.import_files = Some((files, folder));
+                self.import_files = Some((files, ImportPlace::Folder(folder)));
             }
         }
     }
@@ -595,7 +600,7 @@ impl EditorDock {
             dialogue_visible: false,
             focus_dialogue: false,
             focus_item: false,
-            asset_drop: &mut self.asset_drop,
+            viewport_drop: &mut self.viewport_drop,
             import_folder: &mut self.import_folder,
             import_files: &mut self.import_files,
             focus_blueprint: false,
@@ -617,9 +622,11 @@ impl EditorDock {
         let frame_selection = !flying
             && !viewer.input.navigation.blocked
             && !viewer.editor.terrain_tools.brushing()
-            && viewer
-                .hierarchy
-                .apply(viewer.editor, std::mem::take(&mut viewer.hierarchy_actions));
+            && viewer.hierarchy.apply(
+                viewer.editor,
+                std::mem::take(&mut viewer.hierarchy_actions),
+                viewer.import_files,
+            );
         let mut focus_problems = false;
         match self.toolbar.export.show(ui.ctx()) {
             Some(ExportEvent::Checked(problems)) => {
@@ -635,11 +642,11 @@ impl EditorDock {
             documents.chain(editor.unsaved_files()).collect()
         };
         let imported = match viewer.import_files.take() {
-            Some((files, folder)) => {
+            Some((files, place)) => {
                 let unsaved = unsaved(viewer.editor);
                 self.toolbar
                     .import
-                    .start(&files, &folder, viewer.editor, unsaved)
+                    .start(&files, place, viewer.editor, unsaved)
             }
             None => self.toolbar.import.show(ui.ctx(), viewer.editor, unsaved),
         };
@@ -715,7 +722,7 @@ impl EditorDock {
             viewer.input.capture_requested = false;
             viewer.input.pick_uv = None;
             viewer.input.pick_waypoint = None;
-            *viewer.asset_drop = None;
+            *viewer.viewport_drop = None;
             if let Err(error) = viewer.gizmo.suspend(viewer.editor) {
                 tracing::error!(%error, "Could not finish gizmo edit before dialog");
             }
@@ -788,9 +795,9 @@ struct Viewer<'a> {
     dialogue_visible: bool,
     focus_dialogue: bool,
     focus_item: bool,
-    asset_drop: &'a mut Option<(limb_assets::AssetPath, Vec2)>,
+    viewport_drop: &'a mut Option<(Dropped, Vec2)>,
     import_folder: &'a mut Option<PathBuf>,
-    import_files: &'a mut Option<(Vec<PathBuf>, PathBuf)>,
+    import_files: &'a mut Option<(Vec<PathBuf>, ImportPlace)>,
     focus_blueprint: bool,
     export_problems: &'a mut Vec<ProjectProblem>,
     viewport_texture: TextureId,
@@ -817,7 +824,27 @@ impl Viewer<'_> {
         self.editor.reread(path);
     }
 
-    fn viewport_drop(&mut self, ui: &Ui, response: &egui::Response) {
+    fn take_drop(&mut self, ui: &Ui, response: &egui::Response) {
+        let place = ui
+            .input(|input| input.pointer.latest_pos())
+            .filter(|pos| response.rect.contains(*pos))
+            .map(|pos| pointer_uv(response.rect, pos));
+        if self.drop_allowed
+            && response.contains_pointer()
+            && let Some(files) = OutsideFiles::over(ui.ctx())
+        {
+            let answer = self.editor.files_answer(&files.paths);
+            answer.show(ui, response.rect);
+            if !files.dropped {
+                return;
+            }
+            if let DropAnswer::Refuses(reason) = answer {
+                tracing::warn!("{reason}");
+            } else if let Some(place) = place {
+                *self.viewport_drop = Some((Dropped::Files(files.paths), place));
+            }
+            return;
+        }
         let Some(asset) = response
             .dnd_hover_payload::<AssetDrag>()
             .filter(|_| self.drop_allowed)
@@ -836,10 +863,8 @@ impl Viewer<'_> {
         }
         if let DropAnswer::Refuses(reason) = answer {
             tracing::warn!(path = %asset.0, "{reason}");
-        } else if let Some(pos) = ui.input(|input| input.pointer.latest_pos())
-            && response.rect.contains(pos)
-        {
-            *self.asset_drop = Some((asset.0.clone(), pointer_uv(response.rect, pos)));
+        } else if let Some(place) = place {
+            *self.viewport_drop = Some((Dropped::Asset(asset.0.clone()), place));
         }
     }
 
@@ -885,7 +910,7 @@ impl Viewer<'_> {
                 return;
             }
             AssetAction::CopyFiles(files, folder) => {
-                *self.import_files = Some((files, folder));
+                *self.import_files = Some((files, ImportPlace::Folder(folder)));
                 return;
             }
             AssetAction::OpenFile(path) => return open_in_system(&path),
@@ -1167,7 +1192,7 @@ impl TabViewer for Viewer<'_> {
             Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
             egui::Color32::WHITE,
         );
-        self.viewport_drop(ui, &response);
+        self.take_drop(ui, &response);
         if self.input.game_view {
             return self.game_viewport(&response);
         }

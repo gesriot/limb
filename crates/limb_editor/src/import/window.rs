@@ -1,20 +1,40 @@
 //! The window of an import: where the files go, what to do about a taken
 //! name, and what could not be imported.
 
-use std::{
-    collections::BTreeMap,
-    path::{Path, PathBuf},
+use std::{collections::BTreeMap, path::PathBuf};
+
+use anyhow::Result;
+use egui::{Button, ComboBox, Id, Key, Modal, TextEdit, Ui};
+use glam::Vec3;
+use limb_assets::{AssetPath, GltfSource};
+use limb_scene::{Tag, Uuid};
+
+use super::{Answer, Batch, Clash, Opened, Placed, Settled, checked_folder, settle, split_path};
+use crate::{
+    asset_browser::{AssetKind, folder_address, to_asset_path},
+    document_files::copy_set,
+    scene_drop::{DropAnswer, DropPlace, ask_about_script},
+    state::EditorState,
 };
 
-use egui::{Button, ComboBox, Id, Key, Modal, TextEdit, Ui};
-use limb_assets::AssetPath;
-
-use super::{Answer, Batch, Clash, Opened, Placed, Settled, checked_folder, settle};
-use crate::{asset_browser::to_asset_path, document_files::copy_set, state::EditorState};
+/// Where files from outside are put.
+pub(crate) enum ImportPlace {
+    /// Only into this folder of the project.
+    Folder(PathBuf),
+    /// Into the project and to this point of the world.
+    Viewport(Vec3),
+    /// Into the project and under this object, or beside the others.
+    Hierarchy(Option<Uuid>),
+}
 
 /// Files that wait for an answer. Nothing of them is in the project yet.
 struct Job {
     batch: Batch,
+    place: ImportPlace,
+    /// Put the models and the prefabs into the scene.
+    add: bool,
+    /// Give the script to the object under it.
+    attach: bool,
     /// Where files go, by the usual folder of their kind.
     folders: BTreeMap<&'static str, String>,
     /// The kind whose folder the author types.
@@ -31,10 +51,13 @@ enum Step {
         clash: Clash,
         for_all: bool,
     },
-    Failed {
-        title: &'static str,
-        error: String,
+    /// The object has another script.
+    Script {
+        job: Job,
+        placed: Vec<Placed>,
+        script: (Uuid, AssetPath),
     },
+    Failed(String),
 }
 
 /// The files that an import has replaced.
@@ -45,6 +68,47 @@ pub(crate) struct ImportEvent {
 #[derive(Default)]
 pub(crate) struct ImportDialog {
     step: Option<Step>,
+    /// The folder that files of a kind went to last, by their usual one.
+    last: BTreeMap<&'static str, String>,
+}
+
+impl Job {
+    fn kinds(&self) -> impl Iterator<Item = AssetKind> {
+        let sources = self.batch.sources.iter().map(|source| source.kind);
+        sources.chain(self.batch.present.iter().map(|(kind, _)| *kind))
+    }
+
+    /// Does the scene take a file of this kind where it was dropped?
+    fn answer(&self, kind: AssetKind, state: &EditorState) -> DropAnswer {
+        let place = match self.place {
+            ImportPlace::Folder(_) => return DropAnswer::Ignores,
+            ImportPlace::Viewport(_) => DropPlace::Viewport,
+            ImportPlace::Hierarchy(row) => DropPlace::Hierarchy(row),
+        };
+        match kind {
+            AssetKind::Model | AssetKind::Prefab => state.drop_answer(kind, place),
+            _ => DropAnswer::Ignores,
+        }
+    }
+
+    /// The object that a script was dropped on. It has room for one.
+    fn script_owner(&self) -> Option<Uuid> {
+        let ImportPlace::Hierarchy(owner) = self.place else {
+            return None;
+        };
+        let scripts = self.kinds().filter(|kind| *kind == AssetKind::Script);
+        owner.filter(|_| scripts.count() == 1)
+    }
+
+    /// Every file with its address in the project, the new ones first.
+    fn addresses<'a>(
+        &'a self,
+        placed: &'a [Placed],
+    ) -> impl Iterator<Item = (AssetKind, &'a AssetPath)> {
+        let present = self.batch.present.iter().map(|(_, address)| address);
+        self.kinds()
+            .zip(placed.iter().map(|placed| &placed.address).chain(present))
+    }
 }
 
 impl ImportDialog {
@@ -52,12 +116,12 @@ impl ImportDialog {
         self.step.is_some()
     }
 
-    /// Copy files into a folder of the project. The asset folder itself holds
-    /// only folders, so there the author is asked.
+    /// Copy files into the project. The author is asked where they go when
+    /// that was not a folder: the asset folder itself holds only folders.
     pub(crate) fn start(
         &mut self,
         paths: &[PathBuf],
-        folder: &Path,
+        place: ImportPlace,
         state: &mut EditorState,
         unsaved: Vec<String>,
     ) -> Option<ImportEvent> {
@@ -65,26 +129,32 @@ impl ImportDialog {
         for (name, reason) in &batch.refused {
             tracing::warn!(file = %name, "Not imported: {reason}");
         }
-        let folder = folder
-            .components()
-            .map(|part| part.as_os_str().to_string_lossy())
-            .collect::<Vec<_>>()
-            .join("/");
+        let folder = match &place {
+            ImportPlace::Folder(folder) => folder_address(folder),
+            ImportPlace::Viewport(_) | ImportPlace::Hierarchy(_) => String::new(),
+        };
+        let in_scene = !matches!(place, ImportPlace::Folder(_));
         let folders = batch
             .sources
             .iter()
             .map(|source| {
-                let to = if folder.is_empty() {
-                    source.usual.to_owned()
+                let to = if !folder.is_empty() {
+                    &folder
+                } else if in_scene && let Some(last) = self.last.get(source.usual) {
+                    last
                 } else {
-                    folder.clone()
+                    source.usual
                 };
-                (source.usual, to)
+                (source.usual, to.to_owned())
             })
             .collect();
-        let ask = !batch.refused.is_empty() || folder.is_empty() && !batch.sources.is_empty();
+        let ask =
+            in_scene || !batch.refused.is_empty() || folder.is_empty() && !batch.sources.is_empty();
         let job = Job {
             batch,
+            place,
+            add: true,
+            attach: true,
             folders,
             typed: None,
             answers: Vec::new(),
@@ -125,7 +195,27 @@ impl ImportDialog {
                 });
                 None
             }
-            Ok(Settled::Placed(placed)) => self.finish(job, placed, state),
+            Ok(Settled::Placed(placed)) => {
+                let script = job.script_owner().filter(|_| job.attach).and_then(|owner| {
+                    let mut files = job.addresses(&placed);
+                    let (_, path) = files.find(|(kind, _)| *kind == AssetKind::Script)?;
+                    // The same script again would only lose its properties.
+                    let has_it = state.script_of(owner).ok()? == path.to_string();
+                    (!has_it).then(|| (owner, path.clone()))
+                });
+                if let Some((owner, _)) = &script
+                    && let Ok(current) = state.script_of(*owner)
+                    && !current.is_empty()
+                {
+                    self.step = script.map(|script| Step::Script {
+                        job,
+                        placed,
+                        script,
+                    });
+                    return None;
+                }
+                self.finish(job, placed, script, state)
+            }
             // Another folder may do.
             Err(error) => {
                 job.error = Some(format!("{error:#}"));
@@ -136,58 +226,33 @@ impl ImportDialog {
         }
     }
 
-    /// Write everything at once and show the first new file.
+    /// Write everything at once, put it into the scene and show the first new
+    /// file.
     fn finish(
         &mut self,
-        job: Job,
+        mut job: Job,
         placed: Vec<Placed>,
+        script: Option<(Uuid, AssetPath)>,
         state: &mut EditorState,
     ) -> Option<ImportEvent> {
-        let copies: Vec<_> = placed
-            .iter()
-            .flat_map(|placed| placed.copies.iter().cloned())
-            .collect();
-        if let Err(error) = copy_set(state.assets.root(), &copies) {
-            self.fail("Nothing was imported", &error);
+        if let Err(error) = write(&mut job, &placed, script, state) {
+            tracing::error!(error = %format_args!("{error:#}"), "Import failed");
+            self.step = Some(Step::Failed(format!("{error:#}")));
             return None;
         }
-        let shown = placed
-            .first()
-            .map(|placed| &placed.address)
-            .or(job.batch.present.first());
+        let shown = job.addresses(&placed).next().map(|(_, path)| path.clone());
         if let Some(shown) = shown {
-            state.asset_browser.reveal(shown.clone());
+            state.asset_browser.reveal(shown);
         }
+        self.last.append(&mut job.folders);
         let mut replaced = Vec::new();
-        let mut files = Vec::new();
-        for (source, placed) in job.batch.sources.into_iter().zip(placed) {
+        for placed in placed {
             tracing::info!(path = %placed.address, "Imported");
-            // The main file comes first, and the model is in it.
-            let mut model = source.model;
-            for (_, to) in &placed.copies {
-                if let Some(address) = to_asset_path(to) {
-                    files.push((address, model.take()));
-                }
-            }
             if placed.replaces {
                 replaced.push(placed.address);
             }
         }
-        if let Err(error) = state.show_new_files(files) {
-            self.fail(
-                "The files are in the project, but the open scene cannot show them",
-                &error,
-            );
-        }
         Some(ImportEvent { replaced })
-    }
-
-    fn fail(&mut self, title: &'static str, error: &anyhow::Error) {
-        tracing::error!(error = %format_args!("{error:#}"), "{title}");
-        self.step = Some(Step::Failed {
-            title,
-            error: format!("{error:#}"),
-        });
     }
 
     pub(crate) fn show(
@@ -198,15 +263,20 @@ impl ImportDialog {
     ) -> Option<ImportEvent> {
         match self.step.take()? {
             Step::Folders(mut job) => {
-                let empty = job.batch.sources.is_empty();
+                let in_scene = !matches!(job.place, ImportPlace::Folder(_));
+                let empty =
+                    job.batch.sources.is_empty() && !(in_scene && !job.batch.present.is_empty());
                 let response = Modal::new(Id::new("import")).show(ctx, |ui| {
                     ui.set_width(460.0);
                     ui.heading(if empty { "Nothing to import" } else { "Import" });
-                    folder_rows(ui, &mut job, state);
+                    let field = folder_rows(ui, &mut job, state);
                     let checked = job
                         .folders
                         .values()
                         .try_for_each(|folder| checked_folder(folder).map(drop));
+                    if in_scene {
+                        scene_rows(ui, &mut job, state);
+                    }
                     refused(ui, &job.batch.refused);
                     let error = checked.err().map(|error| error.to_string());
                     if let Some(error) = error.as_ref().or(job.error.as_ref()) {
@@ -218,7 +288,10 @@ impl ImportDialog {
                             return (false, ui.button("Close").clicked());
                         }
                         let import = ui.add_enabled(error.is_none(), Button::new("Import"));
+                        // Enter on another button or mark belongs to that one.
+                        let focused = ui.memory(|memory| memory.focused());
                         let enter = error.is_none()
+                            && (focused.is_none() || focused == field)
                             && !egui::Popup::is_any_open(ui.ctx())
                             && ui.input(|input| input.key_pressed(Key::Enter));
                         (import.clicked() || enter, ui.button("Cancel").clicked())
@@ -300,16 +373,39 @@ impl ImportDialog {
                 }
                 None
             }
-            Step::Failed { title, error } => {
+            Step::Script {
+                mut job,
+                placed,
+                script,
+            } => match ask_about_script(ctx, state, script.0, &script.1) {
+                Some(true) => self.finish(job, placed, Some(script), state),
+                // Nothing is copied yet, so the author can still choose.
+                Some(false) => {
+                    job.attach = false;
+                    job.answers.clear();
+                    job.for_all = None;
+                    self.step = Some(Step::Folders(job));
+                    None
+                }
+                None => {
+                    self.step = Some(Step::Script {
+                        job,
+                        placed,
+                        script,
+                    });
+                    None
+                }
+            },
+            Step::Failed(error) => {
                 let response = Modal::new(Id::new("import-failed")).show(ctx, |ui| {
                     ui.set_max_width(520.0);
-                    ui.heading(title);
+                    ui.heading("Nothing was imported");
                     ui.label(&error);
                     ui.add_space(8.0);
                     ui.button("Close").clicked()
                 });
                 if !response.inner && !response.should_close() {
-                    self.step = Some(Step::Failed { title, error });
+                    self.step = Some(Step::Failed(error));
                 }
                 None
             }
@@ -317,7 +413,106 @@ impl ImportDialog {
     }
 }
 
-fn folder_rows(ui: &mut Ui, job: &mut Job, state: &EditorState) {
+/// Copy the files and put them into the scene, or leave the project and the
+/// scene as they were.
+fn write(
+    job: &mut Job,
+    placed: &[Placed],
+    script: Option<(Uuid, AssetPath)>,
+    state: &mut EditorState,
+) -> Result<()> {
+    let (parent, point) = match job.place {
+        ImportPlace::Viewport(point) => (None, Some(point)),
+        ImportPlace::Hierarchy(parent) => (parent, None),
+        ImportPlace::Folder(_) => (None, None),
+    };
+    let objects: Vec<_> = job
+        .addresses(placed)
+        .filter(|(kind, _)| job.add && job.answer(*kind, state) == DropAnswer::Takes)
+        .map(|(_, path)| path.clone())
+        .collect();
+    // The scene knows its assets by handles, which go with the old files. The
+    // document has their addresses.
+    let document = state.scene_document()?;
+    let root = state.assets.root().to_owned();
+    let mut old = Vec::new();
+    let mut new = Vec::new();
+    let mut copies = Vec::new();
+    for (source, placed) in job.batch.sources.iter_mut().zip(placed) {
+        if placed.replaces {
+            let address = placed.address.to_string();
+            let (folder, name) = split_path(&address);
+            let model = source
+                .model
+                .as_ref()
+                .and_then(|_| GltfSource::read(&root.join(folder), name).ok());
+            old.push((placed.address.clone(), model));
+        }
+        // The main file comes first, and the model is in it.
+        let mut model = source.model.take();
+        for (from, to) in &placed.copies {
+            if let Some(address) = to_asset_path(to) {
+                new.push((address, model.take()));
+            }
+            copies.push((from.clone(), to.clone()));
+        }
+    }
+    let copied = copy_set(&root, &copies)?;
+    let mut shown = state.show_new_files(new, document.clone());
+    if shown.is_ok() && !(objects.is_empty() && script.is_none()) {
+        shown = state.add_files(&objects, parent, point, script);
+    }
+    let Err(error) = shown else {
+        return Ok(());
+    };
+    let restored = copied
+        .undo()
+        .and_then(|()| state.show_new_files(old, document));
+    match restored {
+        Ok(()) => Err(error),
+        Err(second) => Err(second.context(format!("{error:#}"))),
+    }
+}
+
+/// What the scene does with the files that were dropped on it.
+fn scene_rows(ui: &mut Ui, job: &mut Job, state: &EditorState) {
+    let name = |uuid: Uuid| {
+        let entity = state.resolve(uuid).ok()?;
+        let tag = state.scene().component::<Tag>(entity)?;
+        Some(tag.0.clone())
+    };
+    let answers: Vec<_> = job.kinds().map(|kind| job.answer(kind, state)).collect();
+    if answers.contains(&DropAnswer::Takes) {
+        let parent = match job.place {
+            ImportPlace::Hierarchy(row) => row.and_then(name),
+            _ => None,
+        };
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut job.add, "Add to Scene");
+            if let Some(parent) = parent {
+                ui.weak(format!("under {parent}"));
+            }
+        });
+    }
+    let refused = answers.iter().find_map(|answer| match answer {
+        DropAnswer::Refuses(reason) => Some(*reason),
+        _ => None,
+    });
+    if let Some(reason) = refused {
+        ui.weak(format!("{reason} It is only copied."));
+    }
+    if let Some(owner) = job.script_owner() {
+        let name = name(owner).unwrap_or_else(|| "the object".to_owned());
+        ui.checkbox(&mut job.attach, format!("Attach to {name}"));
+    }
+    for (_, address) in &job.batch.present {
+        ui.weak(format!("{address} is in the project already."));
+    }
+}
+
+/// Returns the field for the name of a new folder, if there is one.
+fn folder_rows(ui: &mut Ui, job: &mut Job, state: &EditorState) -> Option<Id> {
+    let mut typed = None;
     for (usual, folder) in &mut job.folders {
         let names: Vec<_> = job
             .batch
@@ -347,6 +542,7 @@ fn folder_rows(ui: &mut Ui, job: &mut Job, state: &EditorState) {
                 if ui.memory(|memory| memory.focused().is_none()) {
                     field.request_focus();
                 }
+                typed = Some(field.id);
                 return;
             }
             ComboBox::from_id_salt(*usual)
@@ -371,6 +567,7 @@ fn folder_rows(ui: &mut Ui, job: &mut Job, state: &EditorState) {
             }
         });
     }
+    typed
 }
 
 fn shown_folder(folder: &str) -> &str {

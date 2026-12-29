@@ -479,15 +479,13 @@ impl EditorState {
     }
 
     /// Files were copied into the project. The open scene may show an older
-    /// version of them, or a placeholder for one that was missing.
+    /// version of them, or a placeholder for one that was missing. `document`
+    /// is that scene as it was before the first of them.
     pub(crate) fn show_new_files(
         &mut self,
         files: Vec<(AssetPath, Option<GltfSource>)>,
+        document: SceneFile,
     ) -> Result<()> {
-        self.finish_edit()?;
-        // The scene knows its assets by handles, which go with the old files.
-        // The document has their addresses.
-        let document = self.scene_document()?;
         let mut changed = self.has_returned_model();
         let replaced = files.into_iter().try_for_each(|(path, model)| {
             changed |= match model {

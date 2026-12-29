@@ -60,7 +60,7 @@ impl EditorState {
         Ok(())
     }
 
-    fn staged_document(&mut self) -> Result<(SceneFile, Scene)> {
+    pub(crate) fn staged_document(&mut self) -> Result<(SceneFile, Scene)> {
         self.require_edit()?;
         self.finish_edit()?;
         let before = self.scene_document()?;
@@ -70,7 +70,7 @@ impl EditorState {
         Ok((before, staged))
     }
 
-    fn commit_staged(
+    pub(crate) fn commit_staged(
         &mut self,
         before: SceneFile,
         staged: Scene,
@@ -208,16 +208,30 @@ impl EditorState {
         parent_uuid: Option<Uuid>,
         position: Vec3,
     ) -> Result<()> {
-        ensure!(
-            !self.scene_path().is_some_and(prefab_editor::is_prefab),
-            "nested prefabs are not supported"
-        );
         let (before, mut staged) = self.staged_document()?;
         let parent = parent_uuid
             .map(|uuid| staged.entity_by_uuid(uuid).context("prefab drop target"))
             .transpose()?;
+        let uuid = self.stage_prefab(&mut staged, path, parent, position)?;
+        self.commit_staged(before, staged, None)?;
+        self.select_from_viewport(Some(uuid))?;
+        Ok(())
+    }
+
+    /// Add an instance to a staged document.
+    pub(crate) fn stage_prefab(
+        &mut self,
+        staged: &mut Scene,
+        path: &AssetPath,
+        parent: Option<Entity>,
+        position: Vec3,
+    ) -> Result<Uuid> {
         ensure!(
-            parent.is_none_or(|parent| !prefab_editor::is_inside_instance(&staged, parent)),
+            !self.scene_path().is_some_and(prefab_editor::is_prefab),
+            "nested prefabs are not supported"
+        );
+        ensure!(
+            parent.is_none_or(|parent| !prefab_editor::is_inside_instance(staged, parent)),
             "nested prefabs are not supported; Unpack first"
         );
         let prefab = PrefabAsset::load(path, self.assets.root())?;
@@ -232,10 +246,7 @@ impl EditorState {
             &mut DeserializeContext::new(&mut self.assets),
             &self.components,
         )?;
-        let uuid = staged.uuid(entity).context("new prefab root")?;
-        self.commit_staged(before, staged, None)?;
-        self.select_from_viewport(Some(uuid))?;
-        Ok(())
+        staged.uuid(entity).context("new prefab root")
     }
 
     pub(crate) fn prefab_data(&self, root: Uuid) -> Result<PrefabInstance> {

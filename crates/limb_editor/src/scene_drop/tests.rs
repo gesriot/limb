@@ -260,10 +260,10 @@ fn viewport_marks_and_takes_only_the_files_it_can_place() -> Result<()> {
     ] {
         let picture = window.drop_asset(state, file, pos)?;
         assert_eq!(picture.framed_at(pos), takes, "{file}");
-        let dropped = window.dock.take_asset_drop();
+        let dropped = window.dock.take_viewport_drop();
         assert_eq!(dropped.is_some(), takes, "{file}");
-        if let Some((path, uv)) = dropped {
-            assert_eq!(path.to_string(), file);
+        if let Some((dropped, uv)) = dropped {
+            assert!(matches!(dropped, Dropped::Asset(path) if path.to_string() == file));
             assert!(uv.abs_diff_eq(Vec2::new(0.5, 0.6), 0.01), "{uv}");
         }
     }
@@ -271,7 +271,7 @@ fn viewport_marks_and_takes_only_the_files_it_can_place() -> Result<()> {
     let picture = window.drop_asset(state, "crate.glb", pos)?;
     assert!(!picture.framed_at(pos));
     assert!(picture.says("Stop the game first"));
-    assert!(window.dock.take_asset_drop().is_none());
+    assert!(window.dock.take_viewport_drop().is_none());
     state.stop();
 
     fixture.open_prefab()?;
@@ -279,7 +279,7 @@ fn viewport_marks_and_takes_only_the_files_it_can_place() -> Result<()> {
     let picture = window.drop_asset(state, "other.prefab.ron", pos)?;
     assert!(!picture.framed_at(pos));
     assert!(picture.says("prefab inside a prefab"));
-    assert!(window.dock.take_asset_drop().is_none());
+    assert!(window.dock.take_viewport_drop().is_none());
     drop(fixture.folder);
     Ok(())
 }

@@ -70,6 +70,7 @@ use limb_render::{
     ViewportCamera, ViewportTarget, WindowSurface,
 };
 use limb_scripting::GameUiMode;
+use scene_drop::Dropped;
 use state::{EditorMode, EditorState};
 use toolbar::{Leave, ProjectRequest};
 use winit::{
@@ -723,12 +724,17 @@ impl EditorWindow {
                 tracing::error!(error = %format_args!("{error:#}"), "Could not change selection");
             }
         }
-        if let Some((path, uv)) = self.dock.take_asset_drop() {
+        if let Some((dropped, uv)) = self.dock.take_viewport_drop() {
             let aspect = gizmo::target_aspect(interaction.pixels, max_dimension);
-            if let Some(point) = self.drop_point(state, aspect, uv)
-                && let Err(error) = state.drop_in_viewport(&path, point)
-            {
-                tracing::error!(%path, error = %format_args!("{error:#}"), "Drop failed");
+            let point = self.drop_point(state, aspect, uv);
+            match (dropped, point) {
+                (_, None) => tracing::error!("Drop failed: Viewport has no size"),
+                (Dropped::Asset(path), Some(point)) => {
+                    if let Err(error) = state.drop_in_viewport(&path, point) {
+                        tracing::error!(%path, error = %format_args!("{error:#}"), "Drop failed");
+                    }
+                }
+                (Dropped::Files(files), Some(point)) => self.dock.import_at(files, point),
             }
         }
         if !interaction.game_view {

@@ -898,7 +898,7 @@ fn list_directory(root: &Path, directory: &Path) -> io::Result<DirectoryListing>
     Ok(listing)
 }
 
-fn folder_address(folder: &Path) -> String {
+pub(crate) fn folder_address(folder: &Path) -> String {
     let parts = folder.components();
     let parts: Vec<_> = parts
         .map(|part| part.as_os_str().to_string_lossy())

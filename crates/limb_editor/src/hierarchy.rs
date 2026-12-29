@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::{collections::HashSet, path::PathBuf};
 
 use egui::{Align2, Button, Color32, Rect, Sense, Ui, vec2};
 use limb_assets::AssetPath;
@@ -9,6 +9,7 @@ use limb_scene::{
 
 use crate::{
     asset_browser::{AssetDrag, AssetKind},
+    import::{ImportPlace, OutsideFiles},
     scene_drop::{DropAnswer, DropPlace},
     state::{EditorMode, EditorState, Primitive},
     toolbar,
@@ -47,6 +48,8 @@ pub(crate) enum HierarchyAction {
     Import(AssetPath, Option<Uuid>),
     Instantiate(AssetPath, Option<Uuid>),
     AttachScript(AssetPath, Uuid),
+    /// Files from another program, and the row they were dropped on.
+    CopyFiles(Vec<PathBuf>, Option<Uuid>),
     CreatePrefab(Uuid),
 }
 
@@ -172,7 +175,10 @@ impl Hierarchy {
                     }
                     if let Some(drop) = drop_target(ui, &response, state, Some(uuid)) {
                         // A new script adds no child to show.
-                        if !matches!(drop, HierarchyAction::AttachScript(..)) {
+                        if !matches!(
+                            drop,
+                            HierarchyAction::AttachScript(..) | HierarchyAction::CopyFiles(..)
+                        ) {
                             self.collapsed.remove(&uuid);
                         }
                         actions.push(drop);
@@ -285,8 +291,14 @@ impl Hierarchy {
         Some((!cancelled && !name.is_empty()).then_some(HierarchyAction::Rename(uuid, name)))
     }
 
-    /// Returns true when the viewport should frame the selection.
-    pub(crate) fn apply(&mut self, state: &mut EditorState, actions: Vec<HierarchyAction>) -> bool {
+    /// Returns true when the viewport should frame the selection. Files from
+    /// outside go to `files`: the author is asked about them.
+    pub(crate) fn apply(
+        &mut self,
+        state: &mut EditorState,
+        actions: Vec<HierarchyAction>,
+        files: &mut Option<(Vec<PathBuf>, ImportPlace)>,
+    ) -> bool {
         let mut frame = false;
         for action in actions {
             let result = match action {
@@ -307,6 +319,13 @@ impl Hierarchy {
                 HierarchyAction::Delete(uuid) => state.delete_entity(uuid),
                 HierarchyAction::Import(path, parent) => state.import_gltf(&path, parent, None),
                 HierarchyAction::AttachScript(path, owner) => state.attach_script(owner, &path),
+                HierarchyAction::CopyFiles(paths, row) => {
+                    if let Some(row) = row {
+                        self.collapsed.remove(&row);
+                    }
+                    *files = Some((paths, ImportPlace::Hierarchy(row)));
+                    Ok(())
+                }
                 HierarchyAction::Instantiate(path, parent) => {
                     state.instantiate_prefab(&path, parent, glam::Vec3::ZERO)
                 }
@@ -512,6 +531,21 @@ fn drop_target(
         return first_pass
             .then(|| response.dnd_release_payload::<EntityDrag>())?
             .map(|drag| HierarchyAction::Move(drag.0, row));
+    }
+    if response.contains_pointer()
+        && let Some(files) = OutsideFiles::over(ui.ctx())
+    {
+        let answer = state.files_answer(&files.paths);
+        answer.show(ui, response.rect);
+        if let DropAnswer::Refuses(reason) = answer {
+            if files.dropped {
+                tracing::warn!("{reason}");
+            }
+            return None;
+        }
+        return files
+            .dropped
+            .then_some(HierarchyAction::CopyFiles(files.paths, row));
     }
     // Releasing takes the payload whatever it is, so look at it first.
     let asset = response.dnd_hover_payload::<AssetDrag>()?;

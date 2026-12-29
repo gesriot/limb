@@ -87,7 +87,7 @@ pub(crate) fn write_set(outputs: Vec<(PathBuf, Vec<u8>)>) -> Result<()> {
             path.display()
         );
     }
-    publish_set(stage_set(outputs)?)
+    publish_set(stage_set(outputs)?).map(drop)
 }
 
 fn stage_set(outputs: Vec<(PathBuf, Vec<u8>)>) -> Result<Vec<Staged>> {
@@ -121,10 +121,36 @@ fn stage(path: PathBuf, write: impl FnOnce(&mut NamedTempFile) -> Result<()>) ->
     })
 }
 
+/// Written files, each with the one it has replaced.
+type Published = Vec<(PathBuf, Option<NamedTempFile>)>;
+
+/// What a copy has put into the project.
+pub(crate) struct Copied {
+    files: Published,
+    folders: Vec<PathBuf>,
+}
+
+impl Copied {
+    /// Leave the project as it was before the copy.
+    pub(crate) fn undo(self) -> Result<()> {
+        let restored = roll_back(self.files);
+        remove_folders(&self.folders);
+        restored
+    }
+}
+
+fn remove_folders(made: &[PathBuf]) {
+    for folder in made.iter().rev() {
+        if let Err(error) = fs::remove_dir(folder) {
+            tracing::warn!(folder = %folder.display(), %error, "Could not remove an empty folder");
+        }
+    }
+}
+
 /// Copy files from outside into the project, each to its path from `root`:
 /// all of them or none. After a failure the folders made for them go too.
 /// Only the contents are copied, so a download mark stays behind.
-pub(crate) fn copy_set(root: &Path, files: &[(PathBuf, PathBuf)]) -> Result<()> {
+pub(crate) fn copy_set(root: &Path, files: &[(PathBuf, PathBuf)]) -> Result<Copied> {
     let mut made = Vec::new();
     let copied = (|| {
         let mut destinations = BTreeSet::new();
@@ -140,14 +166,16 @@ pub(crate) fn copy_set(root: &Path, files: &[(PathBuf, PathBuf)]) -> Result<()> 
         }
         publish_set(staged)
     })();
-    if copied.is_err() {
-        for folder in made.iter().rev() {
-            if let Err(error) = fs::remove_dir(folder) {
-                tracing::warn!(folder = %folder.display(), %error, "Could not remove an empty folder");
-            }
+    match copied {
+        Ok(files) => Ok(Copied {
+            files,
+            folders: made,
+        }),
+        Err(error) => {
+            remove_folders(&made);
+            Err(error)
         }
     }
-    copied
 }
 
 fn copy_contents(source: &Path, file: &mut NamedTempFile) -> Result<()> {
@@ -165,8 +193,8 @@ fn copy_contents(source: &Path, file: &mut NamedTempFile) -> Result<()> {
     copy().with_context(|| format!("copying {}", source.display()))
 }
 
-fn publish_set(staged: Vec<Staged>) -> Result<()> {
-    let mut published = Vec::<(PathBuf, Option<NamedTempFile>)>::new();
+fn publish_set(staged: Vec<Staged>) -> Result<Published> {
+    let mut published = Published::new();
     for Staged {
         path,
         replacement,
@@ -179,40 +207,46 @@ fn publish_set(staged: Vec<Staged>) -> Result<()> {
             replacement.persist_noclobber(&path)
         };
         if let Err(failure) = publish {
-            let mut rollback_errors = Vec::new();
-            for (written, backup) in published.into_iter().rev() {
-                let result = if let Some(original) = backup {
-                    match original.persist(&written) {
-                        Ok(_) => Ok(()),
-                        Err(err) => {
-                            // Retain original on disk if the destination
-                            // has become unwritable even during rollback.
-                            let (error, file) = (err.error, err.file);
-                            let retained = match file.keep() {
-                                Ok((_, retained)) => {
-                                    format!("; original retained at {}", retained.display())
-                                }
-                                Err(_) => "; could not retain original".to_owned(),
-                            };
-                            Err(format!("{error}{retained}"))
-                        }
-                    }
-                } else {
-                    fs::remove_file(&written).map_err(|err| err.to_string())
-                };
-                if let Err(err) = result {
-                    rollback_errors.push(format!("{}: {err}", written.display()));
-                }
-            }
             let mut error =
                 anyhow::Error::new(failure.error).context(format!("replacing {}", path.display()));
-            if !rollback_errors.is_empty() {
-                error = error.context(format!("rollback failed: {}", rollback_errors.join("; ")));
+            if let Err(rollback) = roll_back(published) {
+                error = error.context(rollback);
             }
             return Err(error);
         }
         published.push((path, backup));
     }
+    Ok(published)
+}
+
+/// Bring back every file that was replaced and remove the new ones.
+fn roll_back(published: Published) -> Result<()> {
+    let mut errors = Vec::new();
+    for (written, backup) in published.into_iter().rev() {
+        let result = if let Some(original) = backup {
+            match original.persist(&written) {
+                Ok(_) => Ok(()),
+                Err(err) => {
+                    // Retain original on disk if the destination
+                    // has become unwritable even during rollback.
+                    let (error, file) = (err.error, err.file);
+                    let retained = match file.keep() {
+                        Ok((_, retained)) => {
+                            format!("; original retained at {}", retained.display())
+                        }
+                        Err(_) => "; could not retain original".to_owned(),
+                    };
+                    Err(format!("{error}{retained}"))
+                }
+            }
+        } else {
+            fs::remove_file(&written).map_err(|err| err.to_string())
+        };
+        if let Err(err) = result {
+            errors.push(format!("{}: {err}", written.display()));
+        }
+    }
+    ensure!(errors.is_empty(), "rollback failed: {}", errors.join("; "));
     Ok(())
 }
 
@@ -256,10 +290,34 @@ mod tests {
                 (outside.path().join("gone.wav"), "sounds/c.wav".into()),
             ],
         );
-        let error = result.expect_err("a missing source");
+        let error = result.err().context("a missing source")?;
         assert!(format!("{error:#}").contains("gone.wav"), "{error:#}");
         assert_eq!(fs::read_to_string(temp.path().join("audio/a.wav"))?, "old");
         assert_eq!(fs::read_dir(temp.path())?.count(), 1);
+        assert_eq!(fs::read_dir(temp.path().join("audio"))?.count(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_copy_can_be_taken_back() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let outside = tempfile::tempdir()?;
+        let source = outside.path().join("a.wav");
+        fs::write(&source, "new")?;
+        fs::create_dir(temp.path().join("audio"))?;
+        let old = temp.path().join("audio/a.wav");
+        fs::write(&old, "old")?;
+        let copied = copy_set(
+            temp.path(),
+            &[
+                (source.clone(), "audio/a.wav".into()),
+                (source, "audio/deep/er/b.wav".into()),
+            ],
+        )?;
+        assert_eq!(fs::read_to_string(&old)?, "new");
+        assert!(temp.path().join("audio/deep/er/b.wav").is_file());
+        copied.undo()?;
+        assert_eq!(fs::read_to_string(&old)?, "old");
         assert_eq!(fs::read_dir(temp.path().join("audio"))?.count(), 1);
         Ok(())
     }
