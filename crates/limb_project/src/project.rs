@@ -410,7 +410,7 @@ fn reserved_windows_name(name: &str) -> bool {
 
 fn relative_path(path: &Path) -> Result<PathBuf, ProjectError> {
     let invalid = || ProjectError::InvalidPath(path.to_owned());
-    let text = path.to_str().ok_or_else(&invalid)?;
+    let text = path.to_str().ok_or_else(invalid)?;
     let parsed: AssetPath = text.parse().map_err(|_| invalid())?;
     if parsed.is_builtin() || text.contains('#') {
         return Err(invalid());

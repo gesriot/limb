@@ -457,6 +457,8 @@ pub(crate) fn height_in([a, b, c]: [Vec3; 3], point: Vec2) -> Option<f32> {
     let inside = [(a, b), (b, c), (c, a)]
         .iter()
         .all(|&(a, b)| (b - a).xz().perp_dot(point - a.xz()) <= 1e-6);
-    let slope = normal.x * (point.x - a.x) + normal.z * (point.y - a.z);
-    (inside && normal.y > 0.0).then(|| a.y - slope / normal.y)
+    (inside && normal.y > 0.0).then(|| {
+        let slope = normal.x * (point.x - a.x) + normal.z * (point.y - a.z);
+        a.y - slope / normal.y
+    })
 }

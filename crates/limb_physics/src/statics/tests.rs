@@ -46,8 +46,10 @@ fn top(geometry: &StaticGeometry, at: Vec2) -> Option<f32> {
         let inside = [(a, b), (b, c), (c, a)]
             .iter()
             .all(|&(a, b)| (b - a).xz().perp_dot(at - a.xz()) <= 0.0);
-        (normal.y > 1e-6 && inside)
-            .then(|| a.y - (normal.x * (at.x - a.x) + normal.z * (at.y - a.z)) / normal.y)
+        (normal.y > 1e-6 && inside).then(|| {
+            let slope = normal.x * (at.x - a.x) + normal.z * (at.y - a.z);
+            a.y - slope / normal.y
+        })
     });
     solids
         .chain(
