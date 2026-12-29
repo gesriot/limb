@@ -12,7 +12,7 @@ use limb_scripting::{ScriptPropSchema, read_script_props};
 
 use crate::{
     asset_browser::{AssetBrowser, AssetDrag},
-    hierarchy::HierarchyDrag,
+    hierarchy::EntityDrag,
     picker::{Fits, asset_field},
     state::EditorState,
 };
@@ -258,13 +258,12 @@ fn draw_entity(ui: &mut Ui, scene: &Scene, selected: Option<Uuid>) -> Option<Scr
         })
         .response
         .on_hover_text("Choose a scene entity, or drag one from Hierarchy.");
-    if let Some(HierarchyDrag::Entity(uuid)) =
-        response.dnd_hover_payload::<HierarchyDrag>().as_deref()
-        && scene.entity_by_uuid(*uuid).is_some()
+    if let Some(entity) = response.dnd_hover_payload::<EntityDrag>()
+        && scene.entity_by_uuid(entity.0).is_some()
     {
         mark_drop_target(ui, &response);
-        if response.dnd_release_payload::<HierarchyDrag>().is_some() {
-            next = Some(Some(*uuid));
+        if response.dnd_release_payload::<EntityDrag>().is_some() {
+            next = Some(Some(entity.0));
         }
     }
     next.filter(|next| *next != selected)
@@ -326,13 +325,6 @@ fn draw_asset(
         mark_drop_target(ui, &response);
         if response.dnd_release_payload::<AssetDrag>().is_some() {
             dropped = Some(asset.0.clone());
-        }
-    } else if let Some(HierarchyDrag::Gltf(path)) =
-        response.dnd_hover_payload::<HierarchyDrag>().as_deref()
-    {
-        mark_drop_target(ui, &response);
-        if response.dnd_release_payload::<HierarchyDrag>().is_some() {
-            dropped = Some(path.clone());
         }
     }
     let chosen = dropped.map(|path| path.to_string()).or(picked);
@@ -559,7 +551,7 @@ mod tests {
             r#"{ "target": Entity(None), "look": Asset("builtin://cube") }"#,
             Vec::new(),
         )?;
-        fixture.drop_on("None", HierarchyDrag::Entity(fixture.other))?;
+        fixture.drop_on("None", EntityDrag(fixture.other))?;
         assert_eq!(
             fixture.value("target")?,
             Some(ScriptPropValue::Entity(Some(fixture.other)))
@@ -569,10 +561,7 @@ mod tests {
             fixture.value("look")?,
             Some(ScriptPropValue::Asset("scenes/somewhere.ron".into()))
         );
-        fixture.drop_on(
-            "scenes/somewhere.ron",
-            HierarchyDrag::Gltf("shapes.glb".parse()?),
-        )?;
+        fixture.drop_on("scenes/somewhere.ron", AssetDrag("shapes.glb".parse()?))?;
         assert_eq!(
             fixture.value("look")?,
             Some(ScriptPropValue::Asset("shapes.glb".into()))

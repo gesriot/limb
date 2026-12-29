@@ -139,7 +139,7 @@ impl EditorState {
     }
 }
 
-pub(super) fn subtree_entities(scene: &Scene, roots: &[Uuid]) -> Result<HashSet<Entity>> {
+pub(crate) fn subtree_entities(scene: &Scene, roots: &[Uuid]) -> Result<HashSet<Entity>> {
     let mut found = HashSet::new();
     for root in roots {
         let entity = scene

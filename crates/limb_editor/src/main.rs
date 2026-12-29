@@ -29,9 +29,12 @@ mod new_file;
 mod picker;
 mod placement;
 mod prefab_editor;
+mod scene_drop;
 mod state;
 mod stats;
 mod terrain;
+#[cfg(test)]
+mod test_models;
 mod toolbar;
 #[cfg(test)]
 mod typing;
@@ -428,6 +431,27 @@ impl EditorWindow {
         mesh
     }
 
+    /// The point of the world under a file dropped on the picture.
+    fn drop_point(&self, state: &EditorState, aspect: f32, uv: Vec2) -> Option<Vec3> {
+        let frame = self.last_pick_frame.filter(|frame| {
+            frame.mode == state.mode() && frame.scene_revision == state.scene_revision()
+        });
+        let (view_projection, eye) = frame.map_or_else(
+            || {
+                let projection = EditorCamera::projection(aspect);
+                (projection * self.camera.view(), self.camera.position)
+            },
+            |frame| (frame.view_projection, frame.camera.position),
+        );
+        let ray = PickingRay::from_viewport(view_projection, uv)?;
+        let hit = self.pick_scene_hit(state, ray, frame.is_some());
+        Some(scene_drop::drop_point(
+            ray,
+            eye,
+            hit.map(|(_, distance)| distance),
+        ))
+    }
+
     fn pick_navigation_pivot(&self, state: &EditorState, aspect: f32, uv: Vec2) -> Option<Vec3> {
         let frame = self.last_pick_frame.filter(|frame| {
             frame.mode == state.mode() && frame.scene_revision == state.scene_revision()
@@ -664,25 +688,12 @@ impl EditorWindow {
                 tracing::error!(error = %format_args!("{error:#}"), "Could not change selection");
             }
         }
-        if let Some((path, uv)) = self.dock.take_prefab_drop() {
-            let frame = self.last_pick_frame.filter(|frame| {
-                frame.mode == state.mode() && frame.scene_revision == state.scene_revision()
-            });
+        if let Some((path, uv)) = self.dock.take_asset_drop() {
             let aspect = gizmo::target_aspect(interaction.pixels, max_dimension);
-            let view_projection = frame.map_or_else(
-                || EditorCamera::projection(aspect) * self.camera.view(),
-                |frame| frame.view_projection,
-            );
-            let position = PickingRay::from_viewport(view_projection, uv).and_then(|ray| {
-                let hit = self.pick_scene_hit(state, ray, frame.is_some());
-                prefab_editor::drop_position(ray, hit.map(|(_, distance)| distance))
-            });
-            if let Some(position) = position {
-                if let Err(error) = state.instantiate_prefab(&path, None, position) {
-                    tracing::error!(%path, error = %format_args!("{error:#}"), "Prefab drop failed");
-                }
-            } else {
-                tracing::warn!(%path, "No surface or ground under the prefab drop");
+            if let Some(point) = self.drop_point(state, aspect, uv)
+                && let Err(error) = state.drop_in_viewport(&path, point)
+            {
+                tracing::error!(%path, error = %format_args!("{error:#}"), "Drop failed");
             }
         }
         if !interaction.game_view {

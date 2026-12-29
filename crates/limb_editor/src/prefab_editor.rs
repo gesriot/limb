@@ -7,9 +7,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
-use glam::Vec3;
 use limb_assets::{AssetPath, AssetServer};
-use limb_render::PickingRay;
 use limb_scene::{
     ComponentRegistry, DeserializeContext, Entity, PrefabOverride, Scene, SceneFile, Tag, Uuid,
     prefab_node_uuid,
@@ -26,18 +24,6 @@ pub(crate) fn is_prefab(path: &AssetPath) -> bool {
     !path.is_builtin()
         && !path_text.contains(['#', ':'])
         && path_text.to_ascii_lowercase().ends_with(".prefab.ron")
-}
-
-pub(crate) fn drop_position(ray: PickingRay, hit: Option<f32>) -> Option<Vec3> {
-    if let Some(distance) = hit {
-        return Some(ray.point_at(distance));
-    }
-    let dy = ray.direction().y;
-    if dy.abs() < 1.0e-6 {
-        return None;
-    }
-    let distance = -ray.point_at(0.0).y / dy;
-    (distance.is_finite() && distance >= 0.0).then(|| ray.point_at(distance))
 }
 
 pub(crate) fn default_path(tag: &str) -> String {
@@ -365,24 +351,11 @@ fn draw_override(ui: &mut egui::Ui, field: OverrideField, clicked: &mut Option<O
 #[cfg(test)]
 mod tests {
     use super::*;
-    use glam::{Mat4, Vec2};
 
     #[test]
     fn defaults_keep_portable_tags_and_sanitize_separators_or_devices() {
         assert_eq!(default_path("Lamp"), "prefabs/Lamp.prefab.ron");
         assert_eq!(default_path("../My prop"), "prefabs/My prop.prefab.ron");
         assert_eq!(default_path("Con"), "prefabs/_Con.prefab.ron");
-    }
-
-    #[test]
-    fn viewport_drop_prefers_the_mesh_then_hits_the_ground() -> Result<()> {
-        let view = Mat4::look_at_rh(Vec3::new(1.0, 4.0, 5.0), Vec3::X, Vec3::Y);
-        let projection = Mat4::perspective_rh(0.8, 1.0, 0.1, 10.0);
-        let ray = PickingRay::from_viewport(projection * view, Vec2::splat(0.5))
-            .context("valid camera ray")?;
-        assert_eq!(drop_position(ray, Some(2.0)), Some(ray.point_at(2.0)));
-        let ground = drop_position(ray, None).context("downward ray hits ground")?;
-        assert!(ground.abs_diff_eq(Vec3::X, 1.0e-4), "ground hit: {ground}");
-        Ok(())
     }
 }

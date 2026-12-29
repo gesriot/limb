@@ -896,7 +896,10 @@ fn asset_text(
         })
         .inner;
     edit.text(&response);
-    let dropped = response.dnd_release_payload::<AssetDrag>();
+    let dropped = response
+        .dnd_hover_payload::<AssetDrag>()
+        .filter(|asset| browser.takes(fits, &asset.0))
+        .and_then(|_| response.dnd_release_payload::<AssetDrag>());
     if let Some(path) = picked.or_else(|| dropped.map(|drag| drag.0.to_string())) {
         *value = path;
         edit.finished = true;

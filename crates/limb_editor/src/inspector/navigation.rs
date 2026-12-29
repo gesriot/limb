@@ -64,7 +64,10 @@ pub(super) fn draw_resident(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) ->
                     asset_field(ui, &state.asset_browser, Fits::Schedule, draft)
                 })
                 .inner;
-            let dropped = response.dnd_release_payload::<AssetDrag>();
+            let dropped = response
+                .dnd_hover_payload::<AssetDrag>()
+                .filter(|asset| state.asset_browser.takes(Fits::Schedule, &asset.0))
+                .and_then(|_| response.dnd_release_payload::<AssetDrag>());
             if let Some(path) = picked.or_else(|| dropped.map(|asset| asset.0.to_string())) {
                 *draft = path;
                 edit.finished = true;

@@ -13,7 +13,7 @@ use limb_assets::{
 
 use crate::{
     blueprint, dialogue,
-    hierarchy::{HierarchyDrag, Row, tree_row},
+    hierarchy::{Row, tree_row},
     inspector,
     new_file::FileKind,
     picker::{Choice, Fits},
@@ -40,8 +40,7 @@ pub(crate) enum AssetAction {
     ShowInFolder(PathBuf),
 }
 
-/// A non-glTF Asset Browser row. glTF still uses the Hierarchy import
-/// payload; asset reference fields accept either kind.
+/// A file dragged from Asset Browser.
 pub(crate) struct AssetDrag(pub(crate) AssetPath);
 
 #[derive(Clone)]
@@ -57,7 +56,7 @@ enum EntryKind {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum AssetKind {
+pub(crate) enum AssetKind {
     Scene,
     Prefab,
     Dialogue,
@@ -73,7 +72,7 @@ enum AssetKind {
 
 impl AssetKind {
     /// Scenes have no suffix of their own, so look at the start of the file.
-    fn of(root: &Path, address: &AssetPath) -> Self {
+    pub(crate) fn of(root: &Path, address: &AssetPath) -> Self {
         let path = address.to_string();
         if prefab_editor::is_prefab(address) {
             return Self::Prefab;
@@ -102,6 +101,20 @@ impl AssetKind {
             "png" | "jpg" | "jpeg" | "hdr" => Self::Image,
             _ if is_scene_file(&root.join(&path)) => Self::Scene,
             _ => Self::Data,
+        }
+    }
+
+    fn fits(self, fits: Fits, path: &AssetPath) -> bool {
+        let sky = || path.to_string().to_ascii_lowercase().ends_with(".hdr");
+        match fits {
+            Fits::Sky => self == Self::Image && sky(),
+            Fits::Picture => self == Self::Image && !sky(),
+            Fits::Sound => self == Self::Audio,
+            Fits::Script => self == Self::Script,
+            Fits::Schedule => self == Self::Schedule,
+            Fits::Prefab => self == Self::Prefab,
+            Fits::Any => true,
+            Fits::Mesh | Fits::Material => false,
         }
     }
 
@@ -266,25 +279,18 @@ impl AssetBrowser {
             let EntryKind::File(path, kind) = &entry.kind else {
                 return None;
             };
-            let path = path.to_string();
-            let sky = path.to_ascii_lowercase().ends_with(".hdr");
-            let accepted = match fits {
-                Fits::Sky => *kind == AssetKind::Image && sky,
-                Fits::Picture => *kind == AssetKind::Image && !sky,
-                Fits::Sound => *kind == AssetKind::Audio,
-                Fits::Script => *kind == AssetKind::Script,
-                Fits::Schedule => *kind == AssetKind::Schedule,
-                Fits::Prefab => *kind == AssetKind::Prefab,
-                Fits::Any => true,
-                Fits::Mesh | Fits::Material => false,
-            };
-            accepted.then(|| Choice {
-                path,
+            kind.fits(fits, path).then(|| Choice {
+                path: path.to_string(),
                 name: None,
                 icon: kind.icon(),
             })
         }));
         choices
+    }
+
+    /// Whether a file dragged from here suits a field.
+    pub(crate) fn takes(&self, fits: Fits, path: &AssetPath) -> bool {
+        AssetKind::of(&self.root, path).fits(fits, path)
     }
 
     fn model_parts(&self) -> &[GltfParts] {
@@ -549,11 +555,7 @@ impl AssetBrowser {
                             tile(ui, kind.short_name(&entry.name), kind.icon(), selected)
                                 .on_hover_text(format!("{}\n{path}", kind.label()));
                         if response.drag_started() {
-                            if *kind == AssetKind::Model {
-                                response.dnd_set_drag_payload(HierarchyDrag::Gltf(path.clone()));
-                            } else {
-                                response.dnd_set_drag_payload(AssetDrag(path.clone()));
-                            }
+                            response.dnd_set_drag_payload(AssetDrag(path.clone()));
                         }
                         if (response.clicked() || response.secondary_clicked())
                             && self.selected.as_ref() != Some(path)

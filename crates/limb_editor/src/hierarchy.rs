@@ -8,8 +8,8 @@ use limb_scene::{
 };
 
 use crate::{
-    asset_browser::AssetDrag,
-    prefab_editor,
+    asset_browser::{AssetDrag, AssetKind},
+    scene_drop::{DropAnswer, DropPlace},
     state::{EditorMode, EditorState, Primitive},
     toolbar,
 };
@@ -32,19 +32,8 @@ struct Rename {
     focus: bool,
 }
 
-pub(crate) enum HierarchyDrag {
-    Entity(Uuid),
-    Gltf(AssetPath),
-}
-
-impl HierarchyDrag {
-    fn drop_action(&self, parent: Option<Uuid>) -> HierarchyAction {
-        match self {
-            Self::Entity(entity) => HierarchyAction::Move(*entity, parent),
-            Self::Gltf(path) => HierarchyAction::Import(path.clone(), parent),
-        }
-    }
-}
+/// An object dragged from Hierarchy.
+pub(crate) struct EntityDrag(pub(crate) Uuid);
 
 pub(crate) enum HierarchyAction {
     Select(Uuid),
@@ -57,6 +46,7 @@ pub(crate) enum HierarchyAction {
     Move(Uuid, Option<Uuid>),
     Import(AssetPath, Option<Uuid>),
     Instantiate(AssetPath, Option<Uuid>),
+    AttachScript(AssetPath, Uuid),
     CreatePrefab(Uuid),
 }
 
@@ -167,7 +157,7 @@ impl Hierarchy {
                     };
                     // A prefab member cannot move, but dragging it onto an
                     // Inspector entity field is a valid way to reference it.
-                    response.dnd_set_drag_payload(HierarchyDrag::Entity(uuid));
+                    response.dnd_set_drag_payload(EntityDrag(uuid));
                     if response.double_clicked() {
                         actions.push(HierarchyAction::Frame(uuid));
                     } else if response.clicked() && !toggled {
@@ -180,18 +170,12 @@ impl Hierarchy {
                             actions.push(HierarchyAction::Select(uuid));
                         }
                     }
-                    let hovered = is_drop_target(&response);
-                    if let Some(drop) = take_drop(&response, Some(uuid)) {
+                    if let Some(drop) = drop_target(ui, &response, state, Some(uuid)) {
+                        // A new script adds no child to show.
+                        if !matches!(drop, HierarchyAction::AttachScript(..)) {
+                            self.collapsed.remove(&uuid);
+                        }
                         actions.push(drop);
-                        self.collapsed.remove(&uuid);
-                    }
-                    if hovered {
-                        ui.painter().rect_stroke(
-                            response.rect,
-                            3.0,
-                            ui.visuals().selection.stroke,
-                            egui::StrokeKind::Inside,
-                        );
                     }
                     response.context_menu(|ui| {
                         if ui
@@ -249,9 +233,7 @@ impl Hierarchy {
             Sense::click(),
         );
         empty.context_menu(|ui| create_menu(ui, &mut actions));
-        if let Some(drop) = take_drop(&empty, None) {
-            actions.push(drop);
-        }
+        actions.extend(drop_target(ui, &empty, state, None));
         actions
     }
 
@@ -323,7 +305,8 @@ impl Hierarchy {
                     state.create_entity(parent, primitive)
                 }
                 HierarchyAction::Delete(uuid) => state.delete_entity(uuid),
-                HierarchyAction::Import(path, parent) => state.import_gltf(&path, parent),
+                HierarchyAction::Import(path, parent) => state.import_gltf(&path, parent, None),
+                HierarchyAction::AttachScript(path, owner) => state.attach_script(owner, &path),
                 HierarchyAction::Instantiate(path, parent) => {
                     state.instantiate_prefab(&path, parent, glam::Vec3::ZERO)
                 }
@@ -339,7 +322,7 @@ impl Hierarchy {
                 }
             };
             if let Err(error) = result {
-                tracing::error!(%error, "Hierarchy edit failed");
+                tracing::error!(error = %format_args!("{error:#}"), "Hierarchy edit failed");
             }
         }
         frame
@@ -514,25 +497,41 @@ fn entity_icon(scene: &Scene, entity: Entity) -> (&'static str, Color32) {
     .unwrap_or(("◻", Color32::from_gray(130)))
 }
 
-fn is_drop_target(response: &egui::Response) -> bool {
-    response.dnd_hover_payload::<HierarchyDrag>().is_some()
-        || response
-            .dnd_hover_payload::<AssetDrag>()
-            .is_some_and(|asset| prefab_editor::is_prefab(&asset.0))
-}
-
-fn take_drop(response: &egui::Response, parent: Option<Uuid>) -> Option<HierarchyAction> {
-    if response.dnd_hover_payload::<HierarchyDrag>().is_some() {
-        return response
-            .dnd_release_payload::<HierarchyDrag>()
-            .map(|drag| drag.drop_action(parent));
+/// Show whether a row, or the empty space without one, takes what is dragged
+/// over it. Returns what to do once it is let go there.
+fn drop_target(
+    ui: &Ui,
+    response: &egui::Response,
+    state: &EditorState,
+    row: Option<Uuid>,
+) -> Option<HierarchyAction> {
+    // egui may lay out a frame twice; the drop belongs to the first pass.
+    let first_pass = ui.ctx().current_pass_index() == 0;
+    if response.dnd_hover_payload::<EntityDrag>().is_some() {
+        DropAnswer::Takes.show(ui, response.rect);
+        return first_pass
+            .then(|| response.dnd_release_payload::<EntityDrag>())?
+            .map(|drag| HierarchyAction::Move(drag.0, row));
     }
-    (response
-        .dnd_hover_payload::<AssetDrag>()
-        .is_some_and(|asset| prefab_editor::is_prefab(&asset.0)))
-    .then(|| response.dnd_release_payload::<AssetDrag>())
-    .flatten()
-    .map(|asset| HierarchyAction::Instantiate(asset.0.clone(), parent))
+    // Releasing takes the payload whatever it is, so look at it first.
+    let asset = response.dnd_hover_payload::<AssetDrag>()?;
+    let kind = AssetKind::of(state.assets.root(), &asset.0);
+    let answer = state.drop_answer(kind, DropPlace::Hierarchy(row));
+    answer.show(ui, response.rect);
+    if !first_pass || answer == DropAnswer::Ignores {
+        return None;
+    }
+    let path = response.dnd_release_payload::<AssetDrag>()?.0.clone();
+    match (answer, kind, row) {
+        (DropAnswer::Refuses(reason), ..) => {
+            tracing::warn!(%path, "{reason}");
+            None
+        }
+        (_, AssetKind::Model, _) => Some(HierarchyAction::Import(path, row)),
+        (_, AssetKind::Prefab, _) => Some(HierarchyAction::Instantiate(path, row)),
+        (_, _, Some(owner)) => Some(HierarchyAction::AttachScript(path, owner)),
+        (_, _, None) => None,
+    }
 }
 
 fn create_menu(ui: &mut Ui, actions: &mut Vec<HierarchyAction>) {

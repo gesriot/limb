@@ -749,8 +749,16 @@ impl EditorState {
         Ok(())
     }
 
-    pub(crate) fn import_gltf(&mut self, path: &AssetPath, parent: Option<Uuid>) -> Result<()> {
+    /// Add a model to the scene, standing on `point` of the world if there is
+    /// one, and at the origin of its parent otherwise.
+    pub(crate) fn import_gltf(
+        &mut self,
+        path: &AssetPath,
+        parent: Option<Uuid>,
+        point: Option<Vec3>,
+    ) -> Result<()> {
         self.finish_edit()?;
+        let parent = parent.or_else(|| self.open_prefab_root());
         let parent = parent.map(|parent| self.resolve(parent)).transpose()?;
         let blueprint = self.assets.load_gltf_scene(path)?;
         let blueprint = self
@@ -768,6 +776,9 @@ impl EditorState {
         let prepared = (|| {
             if let Some(parent) = parent {
                 scene.set_parent(entity, Some(parent))?;
+            }
+            if let Some(point) = point {
+                crate::scene_drop::stand_on(scene, &self.assets, uuid, point)?;
             }
             SubtreeSnapshot::capture(scene, &self.assets, &self.components, uuid)
         })();
@@ -1819,7 +1830,7 @@ mod tests {
         let path = "models/test_assembly.glb".parse()?;
         state.create_entity(None, None)?;
         let parent = state.selected.context("parent selected")?;
-        state.import_gltf(&path, Some(parent))?;
+        state.import_gltf(&path, Some(parent), None)?;
         let imported = state.selected.context("import selected the subtree root")?;
         let parent_entity = state.resolve(parent)?;
         let snapshot = SceneFile::from_scene(

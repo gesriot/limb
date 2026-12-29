@@ -68,6 +68,11 @@ pub(crate) enum Action {
     CreateEntity(Option<Primitive>),
     CreateTerrain,
     NewFile(NewFile),
+    /// The object has another script already.
+    ReplaceScript {
+        owner: Uuid,
+        path: AssetPath,
+    },
     Undo,
     Redo,
     Play,
@@ -103,6 +108,10 @@ enum Dialog {
         error: Option<String>,
     },
     NewFile(NewFile),
+    ReplaceScript {
+        owner: Uuid,
+        path: AssetPath,
+    },
 }
 
 impl Toolbar {
@@ -471,6 +480,17 @@ impl Toolbar {
                     self.dialog = Some(Dialog::NewFile(file));
                 }
             }
+            Dialog::ReplaceScript { owner, path } => {
+                match crate::scene_drop::ask_about_script(ctx, state, owner, &path) {
+                    None => self.dialog = Some(Dialog::ReplaceScript { owner, path }),
+                    Some(false) => {}
+                    Some(true) => {
+                        if let Err(error) = state.replace_script(owner, &path) {
+                            tracing::error!(error = %format_args!("{error:#}"), "Could not replace the script");
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -524,6 +544,10 @@ impl Toolbar {
             Action::NewFile(file) => {
                 state.finish_edit()?;
                 self.dialog = Some(Dialog::NewFile(file));
+                Ok(())
+            }
+            Action::ReplaceScript { owner, path } => {
+                self.dialog = Some(Dialog::ReplaceScript { owner, path });
                 Ok(())
             }
             Action::Save => {

@@ -3,7 +3,7 @@ use egui::{ComboBox, Slider, Ui};
 use limb_assets::{AnimationClip, AssetServer, ClipMarker, SkinData};
 use limb_scene::{AnimationPreview, Animator, BoneAttachment, Scene, Uuid};
 
-use crate::{hierarchy::HierarchyDrag, state::EditorMode};
+use crate::{hierarchy::EntityDrag, state::EditorMode};
 
 use super::{Edit, EditorState, Update, drag_float, drag_vec3, script_props::entity_label};
 
@@ -336,10 +336,9 @@ fn draw_owner(ui: &mut Ui, state: &EditorState, entity: Uuid, selected: Uuid) ->
         })
         .response
         .on_hover_text("Choose an entity with a bound Animator or drag it here from Hierarchy.");
-    if let Some(HierarchyDrag::Entity(owner)) =
-        response.dnd_hover_payload::<HierarchyDrag>().as_deref()
-        && *owner != entity
-        && attachment_skin(scene, &state.assets, *owner).is_some()
+    if let Some(owner) = response.dnd_hover_payload::<EntityDrag>()
+        && owner.0 != entity
+        && attachment_skin(scene, &state.assets, owner.0).is_some()
     {
         ui.painter().rect_stroke(
             response.rect,
@@ -347,8 +346,8 @@ fn draw_owner(ui: &mut Ui, state: &EditorState, entity: Uuid, selected: Uuid) ->
             ui.visuals().selection.stroke,
             egui::StrokeKind::Inside,
         );
-        if response.dnd_release_payload::<HierarchyDrag>().is_some() {
-            next = Some(*owner);
+        if response.dnd_release_payload::<EntityDrag>().is_some() {
+            next = Some(owner.0);
         }
     }
     next.filter(|candidate| *candidate != selected)

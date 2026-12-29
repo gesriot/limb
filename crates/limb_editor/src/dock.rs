@@ -14,7 +14,7 @@ use limb_render::{OverlayVertex, RenderStats, RenderTimings, ViewportSettings};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    asset_browser::{AssetAction, AssetDrag},
+    asset_browser::{AssetAction, AssetDrag, AssetKind},
     blueprint::{BlueprintEditor, OpenRequest},
     camera::EditorCamera,
     dialogue::{self, DialogueEditor},
@@ -26,6 +26,7 @@ use crate::{
     layout::Panels,
     navigation_view::NavigationView,
     new_file::NewFile,
+    scene_drop::{DropAnswer, DropPlace},
     state::{EditorMode, EditorState},
     stats::StatsPanel,
     terrain::{self, BrushViewport},
@@ -91,7 +92,8 @@ pub struct EditorDock {
     stats_panel: StatsPanel,
     blueprint: BlueprintEditor,
     dialogue: DialogueEditor,
-    prefab_drop: Option<(limb_assets::AssetPath, Vec2)>,
+    /// A file dropped in Viewport, and where: from (0, 0) to (1, 1).
+    asset_drop: Option<(limb_assets::AssetPath, Vec2)>,
     /// What stopped the last export.
     export_problems: Vec<ProjectProblem>,
 }
@@ -342,7 +344,7 @@ impl EditorDock {
             stats_panel: StatsPanel::default(),
             blueprint: BlueprintEditor::default(),
             dialogue: DialogueEditor::default(),
-            prefab_drop: None,
+            asset_drop: None,
             export_problems: Vec::new(),
         }
     }
@@ -375,8 +377,8 @@ impl EditorDock {
         std::mem::take(&mut self.navigation.scroll)
     }
 
-    pub(crate) fn take_prefab_drop(&mut self) -> Option<(limb_assets::AssetPath, Vec2)> {
-        self.prefab_drop.take()
+    pub(crate) fn take_asset_drop(&mut self) -> Option<(limb_assets::AssetPath, Vec2)> {
+        self.asset_drop.take()
     }
 
     pub(crate) fn reuse_scroll(&mut self, mut scroll: Vec<ViewportScroll>) {
@@ -557,6 +559,7 @@ impl EditorDock {
             game_camera,
             game_capture: self.game_capture,
             input_allowed: !self.toolbar.modal_open() && ui.input(|input| input.focused),
+            drop_allowed: !self.toolbar.modal_open() && !flying,
             navigation: &mut self.navigation,
             show_waypoints: self.show_waypoints || self.show_navigation,
             navigation_view: &self.navigation_view,
@@ -567,7 +570,7 @@ impl EditorDock {
             dialogue_visible: false,
             focus_dialogue: false,
             focus_item: false,
-            prefab_drop: &mut self.prefab_drop,
+            asset_drop: &mut self.asset_drop,
             focus_blueprint: false,
             export_problems: &mut self.export_problems,
         };
@@ -668,7 +671,7 @@ impl EditorDock {
             viewer.input.capture_requested = false;
             viewer.input.pick_uv = None;
             viewer.input.pick_waypoint = None;
-            *viewer.prefab_drop = None;
+            *viewer.asset_drop = None;
             if let Err(error) = viewer.gizmo.suspend(viewer.editor) {
                 tracing::error!(%error, "Could not finish gizmo edit before dialog");
             }
@@ -726,6 +729,8 @@ struct Viewer<'a> {
     max_target_dimension: u32,
     flying: bool,
     input_allowed: bool,
+    /// Dropping needs no focus, unlike the other input.
+    drop_allowed: bool,
     play_view: &'a mut PlayView,
     game_camera: bool,
     game_capture: bool,
@@ -739,7 +744,7 @@ struct Viewer<'a> {
     dialogue_visible: bool,
     focus_dialogue: bool,
     focus_item: bool,
-    prefab_drop: &'a mut Option<(limb_assets::AssetPath, Vec2)>,
+    asset_drop: &'a mut Option<(limb_assets::AssetPath, Vec2)>,
     focus_blueprint: bool,
     export_problems: &'a mut Vec<ProjectProblem>,
     viewport_texture: TextureId,
@@ -755,10 +760,36 @@ impl Viewer<'_> {
         self.focus_item = true;
     }
 
+    fn viewport_drop(&mut self, ui: &Ui, response: &egui::Response) {
+        let Some(asset) = response
+            .dnd_hover_payload::<AssetDrag>()
+            .filter(|_| self.drop_allowed)
+        else {
+            return;
+        };
+        let kind = AssetKind::of(self.editor.assets.root(), &asset.0);
+        let answer = self.editor.drop_answer(kind, DropPlace::Viewport);
+        answer.show(ui, response.rect);
+        // egui may lay out a frame twice; the drop belongs to the first pass.
+        if ui.ctx().current_pass_index() != 0
+            || answer == DropAnswer::Ignores
+            || response.dnd_release_payload::<AssetDrag>().is_none()
+        {
+            return;
+        }
+        if let DropAnswer::Refuses(reason) = answer {
+            tracing::warn!(path = %asset.0, "{reason}");
+        } else if let Some(pos) = ui.input(|input| input.pointer.latest_pos())
+            && response.rect.contains(pos)
+        {
+            *self.asset_drop = Some((asset.0.clone(), pointer_uv(response.rect, pos)));
+        }
+    }
+
     fn asset_action(&mut self, action: AssetAction) {
         let blueprint = match action {
             AssetAction::Import(path) => {
-                if let Err(error) = self.editor.import_gltf(&path, None) {
+                if let Err(error) = self.editor.import_gltf(&path, None, None) {
                     tracing::error!(%path, error = %format_args!("{error:#}"), "glTF import failed");
                 }
                 return;
@@ -1069,6 +1100,7 @@ impl TabViewer for Viewer<'_> {
             Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
             egui::Color32::WHITE,
         );
+        self.viewport_drop(ui, &response);
         if self.input.game_view {
             return self.game_viewport(&response);
         }
@@ -1093,27 +1125,6 @@ impl TabViewer for Viewer<'_> {
             None
         };
         let hovered = response.contains_pointer();
-        if ui.ctx().current_pass_index() == 0
-            && self.input_allowed
-            && !self.flying
-            && self.editor.mode() == EditorMode::Edit
-            && response
-                .dnd_hover_payload::<AssetDrag>()
-                .is_some_and(|asset| crate::prefab_editor::is_prefab(&asset.0))
-        {
-            ui.painter().rect_stroke(
-                rect,
-                0.0,
-                ui.visuals().selection.stroke,
-                egui::StrokeKind::Inside,
-            );
-            if let Some(asset) = response.dnd_release_payload::<AssetDrag>()
-                && let Some(pos) = ui.input(|input| input.pointer.latest_pos())
-                && rect.contains(pos)
-            {
-                *self.prefab_drop = Some((asset.0.clone(), pointer_uv(rect, pos)));
-            }
-        }
         if ui.ctx().current_pass_index() == 0 {
             if self.input_allowed {
                 ui.input(|input| {
