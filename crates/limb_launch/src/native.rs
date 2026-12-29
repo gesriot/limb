@@ -15,6 +15,19 @@ pub fn pick_export_folder(parent: Option<&Window>, last: Option<&Path>) -> Optio
     pick_folder(parent, "Choose Where to Put the Game", true, last)
 }
 
+/// Select files to copy into the project. Closing the chooser selects none.
+#[cfg(any(windows, target_os = "macos"))]
+pub fn pick_files(parent: Option<&Window>) -> Vec<PathBuf> {
+    // No filter by type: the editor explains what to do with other files.
+    let mut dialog = rfd::FileDialog::new().set_title(PICK_FILES);
+    if let Some(parent) = parent {
+        dialog = dialog.set_parent(parent);
+    }
+    dialog.pick_files().unwrap_or_default()
+}
+
+const PICK_FILES: &str = "Import Files into the Project";
+
 /// Select the root for a new project. The folder's name is used as its
 /// display name; callers with explicit name/ID fields can use Project::create.
 pub fn create_project(parent: Option<&Window>) -> Result<Option<Project>, LaunchError> {
@@ -82,12 +95,8 @@ fn pick_folder(
     _create: bool,
     start: Option<&Path>,
 ) -> Option<PathBuf> {
-    #[cfg(unix)]
-    use std::os::unix::ffi::OsStringExt;
-
     let start = start.and_then(Path::to_str).unwrap_or(".");
-    let mut output = command_output(
-        "zenity",
+    chosen_paths(
         &[
             "--file-selection",
             "--directory",
@@ -96,26 +105,61 @@ fn pick_folder(
             "--filename",
             &format!("{start}/"),
         ],
+        &["--title", title, "--getexistingdirectory", start],
     )
-    .or_else(|| {
-        command_output(
-            "kdialog",
-            &["--title", title, "--getexistingdirectory", start],
-        )
-    })?;
+    .pop()
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+pub fn pick_files(_parent: Option<&Window>) -> Vec<PathBuf> {
+    chosen_paths(
+        &[
+            "--file-selection",
+            "--multiple",
+            "--separator",
+            "\n",
+            "--title",
+            PICK_FILES,
+        ],
+        &[
+            "--title",
+            PICK_FILES,
+            "--multiple",
+            "--separate-output",
+            "--getopenfilename",
+            ".",
+        ],
+    )
+}
+
+/// Run the chooser that is installed. It prints one path on a line.
+#[cfg(not(any(windows, target_os = "macos")))]
+fn chosen_paths(zenity: &[&str], kdialog: &[&str]) -> Vec<PathBuf> {
+    let Some(output) =
+        command_output("zenity", zenity).or_else(|| command_output("kdialog", kdialog))
+    else {
+        return Vec::new();
+    };
     if !output.status.success() {
-        return None;
+        return Vec::new();
     }
-    if output.stdout.last() == Some(&b'\n') {
-        output.stdout.pop();
-    }
-    if output.stdout.is_empty() {
-        return None;
-    }
-    #[cfg(unix)]
-    return Some(std::ffi::OsString::from_vec(output.stdout).into());
-    #[cfg(not(unix))]
-    String::from_utf8(output.stdout).ok().map(PathBuf::from)
+    output
+        .stdout
+        .split(|&byte| byte == b'\n')
+        .filter(|line| !line.is_empty())
+        .filter_map(path_from)
+        .collect()
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn path_from(line: &[u8]) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    Some(std::ffi::OsStr::from_bytes(line).into())
+}
+
+#[cfg(not(any(unix, windows)))]
+fn path_from(line: &[u8]) -> Option<PathBuf> {
+    std::str::from_utf8(line).ok().map(PathBuf::from)
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]

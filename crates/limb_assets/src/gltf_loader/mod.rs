@@ -132,6 +132,62 @@ pub(crate) fn read_document(root: &Path, relative: &str) -> Result<gltf::Documen
     Ok(gltf::Gltf::from_slice_without_validation(&bytes)?.document)
 }
 
+/// A glTF document that is not in the project yet, read with everything it
+/// needs.
+pub struct GltfSource {
+    pub(crate) data: PreparedDocument,
+    files: Vec<String>,
+}
+
+impl GltfSource {
+    /// Read `file` from `folder`. Unlike a document of the project, it must
+    /// have every buffer and picture, and all of them inside `folder`.
+    pub fn read(folder: &Path, file: &str) -> Result<Self, AssetError> {
+        let (files, bytes) = io::DocumentFiles::open(folder, file)?;
+        let document = gltf::Gltf::from_slice_without_validation(&bytes)?.document;
+        drop(bytes);
+        Ok(Self {
+            files: files.beside(&document)?,
+            data: prepare(folder, file)?,
+        })
+    }
+
+    /// The other files of the document, relative to its folder.
+    pub fn files(&self) -> &[String] {
+        &self.files
+    }
+
+    /// Whether a part such as `mesh0.0` or `mat2` loads from the document.
+    pub fn has_part(&self, label: &str) -> bool {
+        let number = |prefix: &str| label.strip_prefix(prefix)?.parse::<usize>().ok();
+        if let Some((mesh, primitive)) = label
+            .strip_prefix("mesh")
+            .and_then(|numbers| numbers.split_once('.'))
+        {
+            let primitive = mesh
+                .parse::<usize>()
+                .ok()
+                .and_then(|mesh| self.data.meshes.get(mesh))
+                .zip(primitive.parse::<usize>().ok())
+                .and_then(|(primitives, index)| primitives.get(index));
+            return matches!(primitive, Some(Some(_)));
+        }
+        number("mat").is_some_and(|index| index < self.data.materials.len())
+            || number("scene").is_some_and(|index| index < self.data.scenes.len())
+            || number("tex")
+                .is_some_and(|index| matches!(self.data.textures.get(index), Some(Some(_))))
+    }
+
+    /// Whether an animated object can find its skeleton: the node with the
+    /// mesh and the skin of that node, by their numbers.
+    pub fn has_skin(&self, skin: usize, node: usize) -> bool {
+        self.data
+            .model
+            .as_ref()
+            .is_some_and(|model| model.skin_for_node(node) == Some(skin))
+    }
+}
+
 pub(crate) fn prepare(root: &Path, relative: &str) -> Result<PreparedDocument, AssetError> {
     const SUPPORTED: &[&str] = &["KHR_materials_unlit", "KHR_materials_emissive_strength"];
     let (files, bytes) = io::DocumentFiles::open(root, relative)?;
@@ -682,6 +738,115 @@ mod tests {
                 .positions(),
             [Vec3::ONE]
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_source_lists_its_files_and_misses_none_of_them() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let dir = tempdir()?;
+        let folder = dir.path().join("model");
+        fs::create_dir_all(folder.join("my data"))?;
+        fs::write(folder.join("my data/mesh.bin"), triangle_binary())?;
+        fs::write(folder.join("cloth.png"), "")?;
+        fs::write(dir.path().join("outside.png"), "")?;
+        let mut json = triangle_document("./my%20data/mesh.bin");
+        // The same picture twice, and one inside the document.
+        json["images"] = json!([
+            { "uri": "cloth.png" }, { "uri": "cloth.png" }, { "uri": png_uri()? }
+        ]);
+        json["textures"] = json!([{ "source": 2 }, { "source": 0 }]);
+        write_gltf(&folder, "a.gltf", &json)?;
+        let source = GltfSource::read(&folder, "a.gltf")?;
+        assert_eq!(source.files(), ["my data/mesh.bin", "cloth.png"]);
+        for (part, there) in [
+            ("mesh0.0", true),
+            ("mesh0.1", false),
+            ("mesh1.0", false),
+            ("mesh0", false),
+            ("mat0", true),
+            ("mat1", false),
+            ("scene0", true),
+            ("tex0", true),
+            // An empty picture is no reason to refuse the model.
+            ("tex1", false),
+            ("other", false),
+        ] {
+            assert_eq!(source.has_part(part), there, "{part}");
+        }
+        assert!(!source.has_skin(0, 0));
+
+        for (uri, outside) in [("gone.png", false), ("../outside.png", true)] {
+            json["images"] = json!([{ "uri": uri }]);
+            json["textures"] = json!([]);
+            write_gltf(&folder, "a.gltf", &json)?;
+            match GltfSource::read(&folder, "a.gltf") {
+                Err(AssetError::GltfOutsideRoot(path)) if outside => {
+                    assert!(path.ends_with("outside.png"))
+                }
+                Err(AssetError::GltfIo { path, .. }) if !outside => {
+                    assert!(path.ends_with("gone.png"))
+                }
+                other => panic!("{uri}: {:?}", other.err()),
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_replaced_document_gets_new_handles_and_a_failure_keeps_the_old_ones()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempdir()?;
+        let outside = tempdir()?;
+        for folder in [dir.path(), outside.path()] {
+            fs::write(folder.join("mesh.bin"), triangle_binary())?;
+        }
+        let mut json = triangle_document("mesh.bin");
+        write_gltf(dir.path(), "a.gltf", &json)?;
+        let file: AssetPath = "a.gltf".parse()?;
+        let mesh: AssetPath = "a.gltf#mesh0.0".parse()?;
+        let mut server = AssetServer::with_root(dir.path())?;
+        let old = server.load_mesh(&mesh)?;
+
+        // The new version has one more mesh, and its place is taken.
+        let first = json["meshes"][0].clone();
+        json["meshes"] = json!([first.clone(), first]);
+        write_gltf(outside.path(), "b.gltf", &json)?;
+        let taken: AssetPath = "a.gltf#mesh1.0".parse()?;
+        let point = MeshData::new(
+            vec![Vec3::ONE],
+            vec![Vec3::Y],
+            vec![glam::Vec2::ZERO],
+            vec![Vec3::X.extend(1.0)],
+            Vec::new(),
+        )?;
+        server.add_mesh(taken, point)?;
+        let source = GltfSource::read(outside.path(), "b.gltf")?;
+        assert!(matches!(
+            server.replace_gltf(&file, source),
+            Err(AssetError::DuplicatePath(_))
+        ));
+        assert_eq!(server.load_mesh(&mesh)?, old);
+        assert!(server.mesh(old).is_some());
+        assert_eq!(server.mesh_path(old), Some(&mesh));
+
+        let mut server = AssetServer::with_root(dir.path())?;
+        let old = server.load_mesh(&mesh)?;
+        let old_scene = server.load_gltf_scene(&file)?;
+        let source = GltfSource::read(outside.path(), "b.gltf")?;
+        assert!(server.replace_gltf(&file, source)?);
+        let new = server.load_mesh(&mesh)?;
+        assert_ne!(new, old);
+        assert!(server.mesh(old).is_none());
+        assert_eq!(server.mesh_path(old), None);
+        assert!(server.load_mesh(&"a.gltf#mesh1.0".parse()?).is_ok());
+        assert_ne!(server.load_gltf_scene(&file)?, old_scene);
+        assert!(server.gltf_scene(old_scene).is_none());
+
+        // Nobody has asked for this one, so there is nothing to change.
+        let source = GltfSource::read(outside.path(), "b.gltf")?;
+        assert!(!server.replace_gltf(&"other.gltf".parse()?, source)?);
+        assert!(server.mesh_handle(&"other.gltf#mesh0.0".parse()?).is_err());
         Ok(())
     }
 

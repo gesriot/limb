@@ -12,6 +12,11 @@ use tempfile::NamedTempFile;
 
 /// Walk actual project directories so both reads and writes stay confined.
 pub(crate) fn contained_file(root: &Path, relative: &Path, create: bool) -> Result<PathBuf> {
+    walk(root, relative, create.then(Vec::new).as_mut())
+}
+
+/// Folders that are not there are made and listed in `made`, if it is given.
+fn walk(root: &Path, relative: &Path, mut made: Option<&mut Vec<PathBuf>>) -> Result<PathBuf> {
     let root = root
         .canonicalize()
         .with_context(|| format!("opening {}", root.display()))?;
@@ -29,8 +34,9 @@ pub(crate) fn contained_file(root: &Path, relative: &Path, create: bool) -> Resu
                 out = canonical;
             }
             Err(err) if err.kind() == io::ErrorKind::NotFound => {
-                if create {
+                if let Some(made) = &mut made {
                     fs::create_dir(&dir).with_context(|| format!("creating {}", dir.display()))?;
+                    made.push(dir.clone());
                 }
                 out = dir;
             }
@@ -85,31 +91,78 @@ pub(crate) fn write_set(outputs: Vec<(PathBuf, Vec<u8>)>) -> Result<()> {
 }
 
 fn stage_set(outputs: Vec<(PathBuf, Vec<u8>)>) -> Result<Vec<Staged>> {
-    let mut staged = Vec::with_capacity(outputs.len());
-    for (path, source) in outputs {
-        let parent = path.parent().context("document file has no parent")?;
-        let temp =
-            || NamedTempFile::new_in(parent).with_context(|| format!("staging {}", path.display()));
-        let mut replacement = temp()?;
-        replacement.write_all(&source)?;
-        replacement.as_file().sync_all()?;
-        let backup = match File::open(&path) {
-            Ok(mut original) => {
-                let mut backup = temp()?;
-                io::copy(&mut original, &mut backup)?;
-                backup.as_file().sync_all()?;
-                Some(backup)
+    outputs
+        .into_iter()
+        .map(|(path, source)| stage(path, |file| Ok(file.write_all(&source)?)))
+        .collect()
+}
+
+fn stage(path: PathBuf, write: impl FnOnce(&mut NamedTempFile) -> Result<()>) -> Result<Staged> {
+    let parent = path.parent().context("document file has no parent")?;
+    let temp =
+        || NamedTempFile::new_in(parent).with_context(|| format!("staging {}", path.display()));
+    let mut replacement = temp()?;
+    write(&mut replacement)?;
+    replacement.as_file().sync_all()?;
+    let backup = match File::open(&path) {
+        Ok(mut original) => {
+            let mut backup = temp()?;
+            io::copy(&mut original, &mut backup)?;
+            backup.as_file().sync_all()?;
+            Some(backup)
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => None,
+        Err(err) => return Err(err).with_context(|| format!("backing up {}", path.display())),
+    };
+    Ok(Staged {
+        path,
+        replacement,
+        backup,
+    })
+}
+
+/// Copy files from outside into the project, each to its path from `root`:
+/// all of them or none. After a failure the folders made for them go too.
+/// Only the contents are copied, so a download mark stays behind.
+pub(crate) fn copy_set(root: &Path, files: &[(PathBuf, PathBuf)]) -> Result<()> {
+    let mut made = Vec::new();
+    let copied = (|| {
+        let mut destinations = BTreeSet::new();
+        let mut staged = Vec::with_capacity(files.len());
+        for (source, relative) in files {
+            let path = walk(root, relative, Some(&mut made))?;
+            ensure!(
+                destinations.insert(path.clone()),
+                "two files are copied to {}",
+                path.display()
+            );
+            staged.push(stage(path, |file| copy_contents(source, file))?);
+        }
+        publish_set(staged)
+    })();
+    if copied.is_err() {
+        for folder in made.iter().rev() {
+            if let Err(error) = fs::remove_dir(folder) {
+                tracing::warn!(folder = %folder.display(), %error, "Could not remove an empty folder");
             }
-            Err(err) if err.kind() == io::ErrorKind::NotFound => None,
-            Err(err) => return Err(err).with_context(|| format!("backing up {}", path.display())),
-        };
-        staged.push(Staged {
-            path,
-            replacement,
-            backup,
-        });
+        }
     }
-    Ok(staged)
+    copied
+}
+
+fn copy_contents(source: &Path, file: &mut NamedTempFile) -> Result<()> {
+    let mut copy = || -> io::Result<()> {
+        io::copy(&mut File::open(source)?, file)?;
+        // A temporary file is private to its owner; an asset is not.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            file.as_file()
+                .set_permissions(fs::Permissions::from_mode(0o644))?;
+        }
+        Ok(())
+    };
+    copy().with_context(|| format!("copying {}", source.display()))
 }
 
 fn publish_set(staged: Vec<Staged>) -> Result<()> {
@@ -183,6 +236,31 @@ mod tests {
         assert!(publish_set(staged).is_err());
         assert_eq!(fs::read_to_string(&first)?, "original");
         assert!(later.is_dir());
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_copy_leaves_no_files_and_no_folders() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let outside = tempfile::tempdir()?;
+        let source = outside.path().join("a.wav");
+        fs::write(&source, "new")?;
+        fs::create_dir(temp.path().join("audio"))?;
+        fs::write(temp.path().join("audio/a.wav"), "old")?;
+        // The last file cannot be read, so the first two must not stay.
+        let result = copy_set(
+            temp.path(),
+            &[
+                (source.clone(), "audio/a.wav".into()),
+                (source, "audio/deep/er/b.wav".into()),
+                (outside.path().join("gone.wav"), "sounds/c.wav".into()),
+            ],
+        );
+        let error = result.expect_err("a missing source");
+        assert!(format!("{error:#}").contains("gone.wav"), "{error:#}");
+        assert_eq!(fs::read_to_string(temp.path().join("audio/a.wav"))?, "old");
+        assert_eq!(fs::read_dir(temp.path())?.count(), 1);
+        assert_eq!(fs::read_dir(temp.path().join("audio"))?.count(), 1);
         Ok(())
     }
 }

@@ -6,8 +6,8 @@ use std::{
 
 use crate::{
     AssetError, AssetPath, AssetStorage, ClipMarker, EnvironmentMapData, GltfModel, GltfPrimitive,
-    GltfSceneBlueprint, Handle, MaterialData, MeshData, SkinVertex, TextureData, builtins,
-    gltf_loader, hdr, markers::ModelMarkers, path::Builtin,
+    GltfSceneBlueprint, GltfSource, Handle, MaterialData, MeshData, SkinVertex, TextureData,
+    builtins, gltf_loader, hdr, markers::ModelMarkers, path::Builtin,
 };
 use glam::{Vec3, Vec4};
 
@@ -57,8 +57,28 @@ impl<T> Cache<T> {
     fn rollback(&mut self, handles: Vec<Handle<T>>) {
         for handle in handles {
             if let Some(path) = self.by_handle.remove(&handle) {
-                self.by_path.remove(&path);
+                // A newer version may have the path by now.
+                if self.by_path.get(&path) == Some(&handle) {
+                    self.by_path.remove(&path);
+                }
                 self.storage.remove(handle);
+            }
+        }
+    }
+
+    /// Free the paths of these assets for a newer version. They stay loaded.
+    fn unlist(&mut self, handles: &[Handle<T>]) {
+        for handle in handles {
+            if let Some(path) = self.by_handle.get(handle) {
+                self.by_path.remove(path);
+            }
+        }
+    }
+
+    fn list_again(&mut self, handles: &[Handle<T>]) {
+        for handle in handles {
+            if let Some(path) = self.by_handle.get(handle) {
+                self.by_path.insert(path.clone(), *handle);
             }
         }
     }
@@ -301,7 +321,7 @@ impl AssetServer {
         self.load_gltf_document(file)?;
         self.gltf_documents
             .get(file)
-            .and_then(|document| document.model)
+            .and_then(|document| document.parts.model)
             .ok_or_else(|| AssetError::MissingGltfSubAsset(path.clone()))
     }
 
@@ -344,41 +364,104 @@ impl AssetServer {
         }
         let started = Instant::now();
         let data = gltf_loader::prepare(&self.root, file)?;
-        let mut inserted = GltfRegistration::default();
-        match self.register_gltf(file, data, &mut inserted) {
-            Ok(document) => {
-                if let Some(handle) = document.model
-                    && let Some(model) = self.gltf_models.storage.get(handle)
-                {
-                    let mut markers = ModelMarkers::new(&self.root.join(file));
-                    markers.refresh(model);
-                    self.markers.insert(handle, markers);
-                }
-                self.gltf_documents.insert(file.to_owned(), document);
-                tracing::info!(
-                    path = file,
-                    elapsed_ms = started.elapsed().as_secs_f64() * 1000.0,
-                    "Loaded glTF"
-                );
-                Ok(())
-            }
-            Err(error) => {
-                self.gltf_scenes.rollback(inserted.scenes);
-                if let Some(model) = inserted.model {
-                    self.gltf_models.rollback(vec![model]);
-                }
-                for mesh in &inserted.meshes {
-                    self.mesh_skin_vertices.remove(mesh);
-                }
-                self.meshes.rollback(inserted.meshes);
-                for handle in &inserted.materials {
-                    self.incomplete_materials.remove(handle);
-                }
-                self.materials.rollback(inserted.materials);
-                self.textures.rollback(inserted.textures);
-                Err(error)
-            }
+        self.insert_gltf(file, data)?;
+        tracing::info!(
+            path = file,
+            elapsed_ms = started.elapsed().as_secs_f64() * 1000.0,
+            "Loaded glTF"
+        );
+        Ok(())
+    }
+
+    /// Show the new version of a document whose files were replaced. Its
+    /// parts get new handles, so whoever holds the old ones must look the
+    /// paths up again. Returns false when there was no old version. After a
+    /// failure it is still there.
+    pub fn replace_gltf(
+        &mut self,
+        path: &AssetPath,
+        source: GltfSource,
+    ) -> Result<bool, AssetError> {
+        let (file, _) = gltf_file(path)?;
+        // A document that nobody has asked for will be read from the disk.
+        let Some(old) = self.gltf_documents.remove(file) else {
+            return Ok(false);
+        };
+        self.meshes.unlist(&old.parts.meshes);
+        self.materials.unlist(&old.parts.materials);
+        self.textures.unlist(&old.parts.textures);
+        self.gltf_scenes.unlist(&old.parts.scenes);
+        self.gltf_models.unlist(old.parts.model.as_slice());
+        if let Err(error) = self.insert_gltf(file, source.data) {
+            self.meshes.list_again(&old.parts.meshes);
+            self.materials.list_again(&old.parts.materials);
+            self.textures.list_again(&old.parts.textures);
+            self.gltf_scenes.list_again(&old.parts.scenes);
+            self.gltf_models.list_again(old.parts.model.as_slice());
+            self.gltf_documents.insert(file.to_owned(), old);
+            return Err(error);
         }
+        self.remove_gltf(old.parts);
+        Ok(true)
+    }
+
+    /// Read a picture or a sky from the disk again when it is needed next.
+    /// Returns whether it was loaded.
+    pub fn forget_image(&mut self, path: &AssetPath) -> bool {
+        if path.is_builtin() {
+            return false;
+        }
+        let texture = self.textures.by_path.get(path).copied();
+        let sky = self.environments.by_path.get(path).copied();
+        self.textures.rollback(texture.into_iter().collect());
+        self.environments.rollback(sky.into_iter().collect());
+        texture.is_some() || sky.is_some()
+    }
+
+    /// All of a document, or nothing after an error.
+    fn insert_gltf(
+        &mut self,
+        file: &str,
+        data: gltf_loader::PreparedDocument,
+    ) -> Result<(), AssetError> {
+        let mut parts = GltfRegistration::default();
+        let default_scene = match self.register_gltf(file, data, &mut parts) {
+            Ok(default_scene) => default_scene,
+            Err(error) => {
+                self.remove_gltf(parts);
+                return Err(error);
+            }
+        };
+        if let Some(handle) = parts.model
+            && let Some(model) = self.gltf_models.storage.get(handle)
+        {
+            let mut markers = ModelMarkers::new(&self.root.join(file));
+            markers.refresh(model);
+            self.markers.insert(handle, markers);
+        }
+        let document = GltfDocument {
+            default_scene,
+            parts,
+        };
+        self.gltf_documents.insert(file.to_owned(), document);
+        Ok(())
+    }
+
+    fn remove_gltf(&mut self, parts: GltfRegistration) {
+        self.gltf_scenes.rollback(parts.scenes);
+        if let Some(model) = parts.model {
+            self.markers.remove(&model);
+            self.gltf_models.rollback(vec![model]);
+        }
+        for mesh in &parts.meshes {
+            self.mesh_skin_vertices.remove(mesh);
+        }
+        self.meshes.rollback(parts.meshes);
+        for handle in &parts.materials {
+            self.incomplete_materials.remove(handle);
+        }
+        self.materials.rollback(parts.materials);
+        self.textures.rollback(parts.textures);
     }
 
     fn register_gltf(
@@ -386,7 +469,7 @@ impl AssetServer {
         file: &str,
         data: gltf_loader::PreparedDocument,
         inserted: &mut GltfRegistration,
-    ) -> Result<GltfDocument, AssetError> {
+    ) -> Result<Option<Handle<GltfSceneBlueprint>>, AssetError> {
         let default_material =
             self.material_handle(&AssetPath::builtin(Builtin::DefaultMaterial))?;
         let textures = data
@@ -461,10 +544,7 @@ impl AssetServer {
         if !data.warnings.is_empty() {
             tracing::warn!(path = file, ignored = ?data.warnings, "glTF loaded with unsupported or approximated features");
         }
-        Ok(GltfDocument {
-            default_scene: data.default_scene.map(|idx| inserted.scenes[idx]),
-            model: inserted.model,
-        })
+        Ok(data.default_scene.map(|idx| inserted.scenes[idx]))
     }
 
     pub fn mesh_path(&self, handle: Handle<MeshData>) -> Option<&AssetPath> {
@@ -528,7 +608,7 @@ impl AssetServer {
 
 struct GltfDocument {
     default_scene: Option<Handle<GltfSceneBlueprint>>,
-    model: Option<Handle<GltfModel>>,
+    parts: GltfRegistration,
 }
 
 #[derive(Default)]

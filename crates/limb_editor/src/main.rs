@@ -21,6 +21,7 @@ mod game_ui;
 mod gizmo;
 mod graph_view;
 mod hierarchy;
+mod import;
 mod inspector;
 mod launch;
 mod layout;
@@ -35,6 +36,8 @@ mod stats;
 mod terrain;
 #[cfg(test)]
 mod test_models;
+#[cfg(test)]
+mod test_window;
 mod toolbar;
 #[cfg(test)]
 mod typing;
@@ -115,6 +118,10 @@ struct EditorWindow {
     play_focused: bool,
     viewport_rect: Option<egui::Rect>,
     pointer_pixels: Option<egui::Pos2>,
+    /// Another program holds files over the window.
+    files_over: bool,
+    /// Where it has let them go, in pixels of the window.
+    files_dropped_at: Option<(f64, f64)>,
     shift_down: bool,
     motion: Vec2,
     focused: bool,
@@ -266,6 +273,8 @@ impl EditorWindow {
             play_focused: false,
             viewport_rect: None,
             pointer_pixels: None,
+            files_over: false,
+            files_dropped_at: None,
             shift_down: false,
             motion: Vec2::ZERO,
             focused,
@@ -429,6 +438,31 @@ impl EditorWindow {
             return Some((hit.entity, hit.distance));
         }
         mesh
+    }
+
+    /// No pointer events come while another program drags files over the
+    /// window. Put the pointer of the system in their place, so that what is
+    /// under the files knows it. Without one egui keeps the last place.
+    fn follow_files(&mut self, raw: &mut egui::RawInput) {
+        let dropped = self.files_dropped_at.take();
+        let over = !raw.hovered_files.is_empty();
+        let let_go = !raw.dropped_files.is_empty();
+        let pointer = if let_go {
+            dropped
+        } else if over {
+            limb_launch::pointer_in_window(&self.window)
+        } else {
+            None
+        };
+        if let Some((x, y)) = pointer {
+            let pixels = egui::pos2(x as f32, y as f32);
+            let point = pixels / self.egui_ctx.pixels_per_point();
+            raw.events.push(egui::Event::PointerMoved(point));
+        } else if self.files_over && !over && !let_go {
+            // They were taken away again.
+            raw.events.push(egui::Event::PointerGone);
+        }
+        self.files_over = over;
     }
 
     /// The point of the world under a file dropped on the picture.
@@ -607,7 +641,8 @@ impl EditorWindow {
         };
 
         self.time.update(Instant::now());
-        let raw = self.egui_winit.take_egui_input(&self.window);
+        let mut raw = self.egui_winit.take_egui_input(&self.window);
+        self.follow_files(&mut raw);
         let mut interaction = ViewportInput::default();
         let mut first_pass = true;
         let max_dimension = self.gpu.device.limits().max_texture_dimension_2d;
@@ -1215,6 +1250,12 @@ impl ApplicationHandler for EditorApp {
                 }
             }
             WindowEvent::Destroyed => event_loop.exit(),
+            // One event for each file. The place is that of the first one.
+            WindowEvent::DroppedFile(_) if window.files_dropped_at.is_none() => {
+                window.files_dropped_at = limb_launch::pointer_in_window(&window.window);
+                // The answer to a question goes to the keyboard.
+                window.window.focus_window();
+            }
             WindowEvent::Moved(_) => window.place_changed = true,
             WindowEvent::Resized(size) => {
                 window.place_changed = true;
@@ -1366,7 +1407,9 @@ impl ApplicationHandler for EditorApp {
                         Some(Leave::Quit) => self.quit(event_loop),
                         Some(Leave::Open(request)) => self.project_action(event_loop, request),
                         Some(Leave::Export) => self.export_game(),
-                        None => {}
+                        None => window
+                            .dock
+                            .pick_import(|| limb_launch::pick_files(Some(&window.window))),
                     }
                 }
             }

@@ -3,6 +3,7 @@
 mod chooser;
 mod native;
 mod open;
+mod pointer;
 mod process;
 mod theme;
 
@@ -11,8 +12,9 @@ use std::path::PathBuf;
 use limb_project::ProjectError;
 
 pub use chooser::{Choice, StartupMode, choose_project};
-pub use native::{create_project, pick_export_folder, pick_project_folder, show_error};
+pub use native::{create_project, pick_export_folder, pick_files, pick_project_folder, show_error};
 pub use open::{open_file, show_in_folder, start_game};
+pub use pointer::pointer_in_window;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LaunchError {

@@ -14,10 +14,12 @@ use limb_assets::{
 use crate::{
     blueprint, dialogue,
     hierarchy::{Row, tree_row},
+    import::{OutsideFiles, may_be_imported},
     inspector,
     new_file::FileKind,
     picker::{Choice, Fits},
     prefab_editor,
+    scene_drop::DropAnswer,
 };
 
 // Two lines of a name fit in the bottom panel of a 1366x768 window.
@@ -35,6 +37,10 @@ pub(crate) enum AssetAction {
     NewItem,
     /// A script or a schedule in this folder.
     NewFile(FileKind, PathBuf),
+    /// Choose files outside the project and copy them to this folder.
+    PickFiles(PathBuf),
+    /// Copy these files to this folder.
+    CopyFiles(Vec<PathBuf>, PathBuf),
     /// Hand a text file over to the program the system has for it.
     OpenFile(PathBuf),
     ShowInFolder(PathBuf),
@@ -213,6 +219,8 @@ pub(crate) struct AssetBrowser {
     filter: String,
     selected_folder: Option<PathBuf>,
     selected: Option<AssetPath>,
+    /// Bring the selected file into view once.
+    scroll_to_selected: bool,
     selected_model: Option<Result<Option<Handle<GltfModel>>, String>>,
 }
 
@@ -229,6 +237,7 @@ impl AssetBrowser {
             filter: String::new(),
             selected_folder: None,
             selected: None,
+            scroll_to_selected: false,
             selected_model: None,
         };
         browser.refresh();
@@ -318,6 +327,30 @@ impl AssetBrowser {
             .map_or_else(PathBuf::new, Path::to_owned);
         self.enter(folder);
         self.selected = Some(address);
+        self.scroll_to_selected = true;
+    }
+
+    /// Every folder as an address, the asset folder itself first.
+    pub(crate) fn folders(&self) -> impl Iterator<Item = String> {
+        self.folders.iter().map(|folder| folder_address(folder))
+    }
+
+    /// The scenes, prefabs, scripts and other texts that name assets.
+    pub(crate) fn texts(&self) -> Vec<AssetPath> {
+        let text = |path: &AssetPath| {
+            let path = path.to_string().to_ascii_lowercase();
+            path.ends_with(".ron") || path.ends_with(".luau")
+        };
+        let files = self.files.iter().filter_map(|entry| match &entry.kind {
+            EntryKind::File(path, _) => Some(path),
+            EntryKind::Directory(_) => None,
+        });
+        files.filter(|path| text(path)).cloned().collect()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn selected(&self) -> Option<&AssetPath> {
+        self.selected.as_ref()
     }
 
     /// Asset names can be long and folders deep, so this tab scrolls its
@@ -330,8 +363,18 @@ impl AssetBrowser {
     ) -> Option<AssetAction> {
         let mut action = None;
         let mut next_directory = None;
+        let outside = OutsideFiles::over(ui.ctx());
+        // The folder under files from another program.
+        let mut under = None;
         ui.horizontal(|ui| {
             ui.menu_button("+ Create", |ui| action = create_menu(ui, &self.directory));
+            let import = ui
+                .add_enabled(editable, egui::Button::new("Import…"))
+                .on_hover_text("Copy files into the project. You can also drop them here.")
+                .on_disabled_hover_text(STOP_FIRST);
+            if import.clicked() {
+                action = Some(AssetAction::PickFiles(self.directory.clone()));
+            }
             ui.separator();
             next_directory = self.breadcrumbs(ui);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -349,7 +392,7 @@ impl AssetBrowser {
                 egui::ScrollArea::both()
                     .auto_shrink([false; 2])
                     .show(ui, |ui| {
-                        if let Some(folder) = self.folder_tree(ui, &mut action) {
+                        if let Some(folder) = self.folder_tree(ui, &mut action, &mut under) {
                             next_directory = Some(folder);
                         }
                     });
@@ -359,7 +402,9 @@ impl AssetBrowser {
             egui::ScrollArea::vertical()
                 .auto_shrink([false; 2])
                 .show(ui, |ui| {
-                    if let Some(chosen) = self.contents(ui, editable, &mut next_directory) {
+                    if let Some(chosen) =
+                        self.contents(ui, editable, &mut next_directory, &mut under)
+                    {
                         action = Some(chosen);
                     }
                     let empty = ui.allocate_response(
@@ -385,6 +430,24 @@ impl AssetBrowser {
                     });
                 });
         });
+        if let Some(files) = outside {
+            let (folder, area) = under.unwrap_or_else(|| (self.directory.clone(), ui.max_rect()));
+            if ui.rect_contains_pointer(area) {
+                let answer = if !editable {
+                    DropAnswer::Refuses(STOP_FIRST)
+                } else if files.paths.iter().any(|path| may_be_imported(path)) {
+                    DropAnswer::Takes
+                } else {
+                    DropAnswer::Ignores
+                };
+                answer.show(ui, area);
+                if files.dropped && editable {
+                    action = Some(AssetAction::CopyFiles(files.paths, folder));
+                } else if files.dropped {
+                    tracing::warn!("{STOP_FIRST}");
+                }
+            }
+        }
         if let Some(directory) = next_directory {
             self.enter(directory);
         }
@@ -430,7 +493,12 @@ impl AssetBrowser {
         next
     }
 
-    fn folder_tree(&mut self, ui: &mut Ui, action: &mut Option<AssetAction>) -> Option<PathBuf> {
+    fn folder_tree(
+        &mut self,
+        ui: &mut Ui,
+        action: &mut Option<AssetAction>,
+        under: &mut Option<(PathBuf, Rect)>,
+    ) -> Option<PathBuf> {
         let mut next = None;
         let root = self.root.file_name().map_or_else(
             || "assets".to_owned(),
@@ -481,6 +549,9 @@ impl AssetBrowser {
             } else if response.clicked() {
                 next = Some(folder.clone());
             }
+            if response.contains_pointer() {
+                *under = Some((folder.clone(), response.rect));
+            }
             response.context_menu(|ui| {
                 if let Some(chosen) = show_in_folder(ui, &self.root.join(folder)) {
                     *action = Some(chosen);
@@ -495,6 +566,7 @@ impl AssetBrowser {
         ui: &mut Ui,
         editable: bool,
         next_directory: &mut Option<PathBuf>,
+        under: &mut Option<(PathBuf, Rect)>,
     ) -> Option<AssetAction> {
         let filter = self.filter.trim().to_lowercase();
         let entries = if filter.is_empty() {
@@ -539,6 +611,9 @@ impl AssetBrowser {
                             self.selected_folder = Some(folder.clone());
                             self.selected = None;
                         }
+                        if response.contains_pointer() {
+                            *under = Some((folder.clone(), response.rect));
+                        }
                         response.context_menu(|ui| {
                             if ui.button("Open").clicked() {
                                 *next_directory = Some(folder.clone());
@@ -554,6 +629,9 @@ impl AssetBrowser {
                         let response =
                             tile(ui, kind.short_name(&entry.name), kind.icon(), selected)
                                 .on_hover_text(format!("{}\n{path}", kind.label()));
+                        if selected && std::mem::take(&mut self.scroll_to_selected) {
+                            response.scroll_to_me(None);
+                        }
                         if response.drag_started() {
                             response.dnd_set_drag_payload(AssetDrag(path.clone()));
                         }
@@ -693,6 +771,7 @@ impl AssetBrowser {
     }
 }
 
+const STOP_FIRST: &str = "Stop the game first: files are imported only in Edit.";
 const FOLDER_COLOR: Color32 = Color32::from_rgb(222, 190, 116);
 
 fn show_in_folder(ui: &mut Ui, path: &Path) -> Option<AssetAction> {
@@ -819,7 +898,15 @@ fn list_directory(root: &Path, directory: &Path) -> io::Result<DirectoryListing>
     Ok(listing)
 }
 
-fn supported_extension(path: &Path) -> bool {
+fn folder_address(folder: &Path) -> String {
+    let parts = folder.components();
+    let parts: Vec<_> = parts
+        .map(|part| part.as_os_str().to_string_lossy())
+        .collect();
+    parts.join("/")
+}
+
+pub(crate) fn supported_extension(path: &Path) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())
         .is_some_and(|extension| {
@@ -846,7 +933,7 @@ fn is_hidden(entry: &DirEntry, name: &str) -> io::Result<bool> {
     }
 }
 
-fn to_asset_path(relative: &Path) -> Option<AssetPath> {
+pub(crate) fn to_asset_path(relative: &Path) -> Option<AssetPath> {
     let mut path = String::new();
     for component in relative.components() {
         let Component::Normal(component) = component else {

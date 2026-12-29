@@ -5,7 +5,7 @@ use std::{
 
 use anyhow::{Context, Result, ensure};
 use glam::{DMat4, Vec3};
-use limb_assets::{AssetPath, AssetServer};
+use limb_assets::{AssetPath, AssetServer, GltfSource};
 use limb_core::{InputState, Key, logging::LogBuffer};
 use limb_game::{EquipmentVisuals, Simulation, SimulationTimings};
 use limb_gameplay::{ItemCatalog, ItemCatalogWatcher};
@@ -459,10 +459,15 @@ impl EditorState {
         if self.runtime.is_some() || !self.has_returned_model() {
             return Ok(());
         }
-        // The same document, with the models that load now. It is not an edit:
-        // the history and the unsaved work stay.
         self.finish_edit()?;
-        let scene = self.scene_document()?.into_scene(
+        let document = self.scene_document()?;
+        self.load_assets_again(document)
+    }
+
+    /// The same document, with the assets that load now. It is not an edit:
+    /// the history and the unsaved work stay.
+    fn load_assets_again(&mut self, document: SceneFile) -> Result<()> {
+        let scene = document.into_scene(
             &mut DeserializeContext::new(&mut self.assets),
             &self.components,
         )?;
@@ -471,6 +476,53 @@ impl EditorState {
         self.reset_inspector();
         self.reconcile_selection();
         Ok(())
+    }
+
+    /// Files were copied into the project. The open scene may show an older
+    /// version of them, or a placeholder for one that was missing.
+    pub(crate) fn show_new_files(
+        &mut self,
+        files: Vec<(AssetPath, Option<GltfSource>)>,
+    ) -> Result<()> {
+        self.finish_edit()?;
+        // The scene knows its assets by handles, which go with the old files.
+        // The document has their addresses.
+        let document = self.scene_document()?;
+        let mut changed = self.has_returned_model();
+        let replaced = files.into_iter().try_for_each(|(path, model)| {
+            changed |= match model {
+                Some(model) => self
+                    .assets
+                    .replace_gltf(&path, model)
+                    .with_context(|| format!("loading {path}"))?,
+                None => self.assets.forget_image(&path),
+            };
+            Ok(())
+        });
+        if !changed {
+            return replaced;
+        }
+        self.asset_browser.clear_model_selection_cache();
+        self.equipment_visuals = EquipmentVisuals::default();
+        // The window drops what the renderer has of the old files.
+        self.asset_cache_revision = self.asset_cache_revision.wrapping_add(1);
+        self.load_assets_again(document)?;
+        replaced
+    }
+
+    /// Files with edits that are not on the disk yet, except the open scene.
+    pub(crate) fn unsaved_files(&self) -> Vec<String> {
+        let mut files = self.schedules.unsaved();
+        files.extend(self.items.unsaved());
+        files
+    }
+
+    /// Another version of a file took its place on the disk.
+    pub(crate) fn reread(&mut self, path: &AssetPath) {
+        self.schedules.forget(path);
+        if self.items.forget(path) {
+            self.open_item(Some(path.clone()));
+        }
     }
 
     /// Is a file on disk that the scene shows a placeholder for?

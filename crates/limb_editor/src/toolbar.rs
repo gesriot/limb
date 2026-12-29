@@ -12,6 +12,7 @@ use limb_scene::{PrefabAsset, SceneFile, Uuid};
 
 use crate::{
     export::ExportDialog,
+    import::ImportDialog,
     new_file::NewFile,
     prefab_editor,
     state::{EditorMode, EditorState, Primitive},
@@ -30,6 +31,7 @@ pub(crate) struct ViewOptions<'a> {
 pub(crate) struct Toolbar {
     dialog: Option<Dialog>,
     pub(crate) export: ExportDialog,
+    pub(crate) import: ImportDialog,
     recent_projects: Vec<RecentProject>,
     leaving: Option<LeaveStep>,
     opened_scene: bool,
@@ -116,7 +118,7 @@ enum Dialog {
 
 impl Toolbar {
     pub(crate) fn modal_open(&self) -> bool {
-        self.dialog.is_some() || self.export.is_open()
+        self.dialog.is_some() || self.export.is_open() || self.import.is_open()
     }
 
     pub(crate) fn set_recent_projects(&mut self, projects: Vec<RecentProject>) {

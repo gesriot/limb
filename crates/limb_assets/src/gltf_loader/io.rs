@@ -109,27 +109,73 @@ impl DocumentFiles {
             };
             return Ok((mime, bytes));
         }
-        let path = String::from_utf8(percent_decode(uri)?)
-            .map_err(|_| invalid("invalid UTF-8 in glTF relative URI"))?;
-        // Never follow remote URIs or accept absolute names / Windows ADS.
-        // A sibling folder may be referenced, but its resolved file must stay
-        // inside assets, not merely inside the glTF file's parent directory.
-        let relative = Path::new(&path);
-        if path.is_empty()
-            || path.contains([':', '\\', '?', '#', '\0'])
-            || relative
-                .components()
-                .any(|part| matches!(part, Component::Prefix(_) | Component::RootDir))
-        {
-            return Err(invalid(format!("unsupported glTF file URI {uri:?}")));
-        }
+        let resolved = self.resolve(&relative_path(uri)?)?;
+        Ok((None, read_file(&resolved)?))
+    }
+
+    fn resolve(&self, relative: &Path) -> Result<PathBuf, AssetError> {
         let parent = self
             .document
             .parent()
             .ok_or_else(|| invalid("canonical glTF document has no parent directory"))?;
-        let resolved = resolve_within(&self.root, &parent.join(relative))?;
-        Ok((None, read_file(&resolved)?))
+        resolve_within(&self.root, &parent.join(relative))
     }
+
+    /// The other files of the document, as their paths from its folder. Each
+    /// must be there, and none may be outside that folder.
+    pub(super) fn beside(&self, document: &gltf::Document) -> Result<Vec<String>, AssetError> {
+        let json = document.as_json();
+        let buffers = json.buffers.iter().filter_map(|buffer| buffer.uri.as_ref());
+        let images = json.images.iter().filter_map(|image| image.uri.as_ref());
+        let mut found = Vec::<(String, PathBuf)>::new();
+        for uri in buffers.chain(images) {
+            if uri.starts_with("data:") {
+                continue;
+            }
+            let relative = relative_path(uri)?;
+            let mut path = String::new();
+            for part in relative.components() {
+                match part {
+                    Component::Normal(name) => {
+                        if !path.is_empty() {
+                            path.push('/');
+                        }
+                        path.push_str(&name.to_string_lossy());
+                    }
+                    Component::CurDir => {}
+                    _ => return Err(AssetError::GltfOutsideRoot(relative)),
+                }
+            }
+            let resolved = self.resolve(&relative)?;
+            // One file may be named twice, with letters of another case too
+            // where the disk does not tell them apart.
+            let known = found.iter().any(|(other, file)| {
+                *file == resolved && other.to_lowercase() == path.to_lowercase()
+            });
+            if !known {
+                found.push((path, resolved));
+            }
+        }
+        Ok(found.into_iter().map(|(path, _)| path).collect())
+    }
+}
+
+fn relative_path(uri: &str) -> Result<PathBuf, AssetError> {
+    let path = String::from_utf8(percent_decode(uri)?)
+        .map_err(|_| invalid("invalid UTF-8 in glTF relative URI"))?;
+    // Never follow remote URIs or accept absolute names / Windows ADS.
+    // A sibling folder may be referenced, but its resolved file must stay
+    // inside assets, not merely inside the glTF file's parent directory.
+    let relative = PathBuf::from(&path);
+    if path.is_empty()
+        || path.contains([':', '\\', '?', '#', '\0'])
+        || relative
+            .components()
+            .any(|part| matches!(part, Component::Prefix(_) | Component::RootDir))
+    {
+        return Err(invalid(format!("unsupported glTF file URI {uri:?}")));
+    }
+    Ok(relative)
 }
 
 fn percent_decode(value: &str) -> Result<Vec<u8>, AssetError> {

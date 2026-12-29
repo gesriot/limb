@@ -24,7 +24,7 @@ pub use data::{
     TextureSampler, TextureSlot, TextureWrap,
 };
 pub use error::AssetError;
-pub use gltf_loader::{GltfNode, GltfPrimitive, GltfSceneBlueprint};
+pub use gltf_loader::{GltfNode, GltfPrimitive, GltfSceneBlueprint, GltfSource};
 pub use markers::{CLIP_END, ClipMarker, MarkerError, MarkerFile, MarkerRecord};
 pub use path::AssetPath;
 pub use server::{AssetServer, GltfParts, gltf_parts};

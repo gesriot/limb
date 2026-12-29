@@ -9,6 +9,7 @@ use std::{
 
 use anyhow::{Context, Result, ensure};
 use egui::{Button, ComboBox, DragValue, TextEdit, Ui};
+use limb_assets::AssetPath;
 use limb_core::parse_time_of_day;
 use limb_gameplay::{Schedule, ScheduleEntry};
 use limb_scene::Scene;
@@ -136,6 +137,17 @@ impl Document {
 impl Schedules {
     pub(crate) fn is_dirty(&self) -> bool {
         self.open.values().any(Document::dirty)
+    }
+
+    /// The open files with unsaved edits.
+    pub(crate) fn unsaved(&self) -> Vec<String> {
+        let open = self.open.iter().filter(|(_, document)| document.dirty());
+        open.map(|(path, _)| path.clone()).collect()
+    }
+
+    /// Read this file from the disk again when it is needed next.
+    pub(crate) fn forget(&mut self, path: &AssetPath) {
+        self.open.remove(&path.to_string());
     }
 
     /// Write every changed schedule. A failure is shown at its resident too.

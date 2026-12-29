@@ -22,6 +22,7 @@ use crate::{
     game_state,
     gizmo::{HandleViewport, ViewportGizmo, target_aspect},
     hierarchy::{Hierarchy, HierarchyAction},
+    import::OutsideFiles,
     inspector,
     layout::Panels,
     navigation_view::NavigationView,
@@ -94,6 +95,10 @@ pub struct EditorDock {
     dialogue: DialogueEditor,
     /// A file dropped in Viewport, and where: from (0, 0) to (1, 1).
     asset_drop: Option<(limb_assets::AssetPath, Vec2)>,
+    /// The folder for the files that the author is about to choose.
+    import_folder: Option<PathBuf>,
+    /// Files from outside, and the folder of the project they go to.
+    import_files: Option<(Vec<PathBuf>, PathBuf)>,
     /// What stopped the last export.
     export_problems: Vec<ProjectProblem>,
 }
@@ -345,6 +350,8 @@ impl EditorDock {
             blueprint: BlueprintEditor::default(),
             dialogue: DialogueEditor::default(),
             asset_drop: None,
+            import_folder: None,
+            import_files: None,
             export_problems: Vec::new(),
         }
     }
@@ -379,6 +386,16 @@ impl EditorDock {
 
     pub(crate) fn take_asset_drop(&mut self) -> Option<(limb_assets::AssetPath, Vec2)> {
         self.asset_drop.take()
+    }
+
+    /// Let `pick` choose files after a click on Import.
+    pub(crate) fn pick_import(&mut self, pick: impl FnOnce() -> Vec<PathBuf>) {
+        if let Some(folder) = self.import_folder.take() {
+            let files = pick();
+            if !files.is_empty() {
+                self.import_files = Some((files, folder));
+            }
+        }
     }
 
     pub(crate) fn reuse_scroll(&mut self, mut scroll: Vec<ViewportScroll>) {
@@ -505,6 +522,14 @@ impl EditorDock {
         max_target_dimension: u32,
     ) -> ViewportInput {
         editor.reconcile_selection();
+        if self.toolbar.modal_open()
+            && let Some(files) = OutsideFiles::over(ui.ctx())
+        {
+            DropAnswer::Refuses(CLOSE_FIRST).show(ui, ui.max_rect());
+            if files.dropped {
+                tracing::warn!("{CLOSE_FIRST}");
+            }
+        }
         let mut reset_layout = false;
         let action = egui::Panel::top(Id::new("toolbar"))
             .show(ui, |ui| {
@@ -571,6 +596,8 @@ impl EditorDock {
             focus_dialogue: false,
             focus_item: false,
             asset_drop: &mut self.asset_drop,
+            import_folder: &mut self.import_folder,
+            import_files: &mut self.import_files,
             focus_blueprint: false,
             export_problems: &mut self.export_problems,
         };
@@ -601,6 +628,23 @@ impl EditorDock {
             }
             Some(ExportEvent::Quit) => self.toolbar.quit(),
             None => {}
+        }
+        let unsaved = |editor: &EditorState| {
+            let documents = [viewer.blueprint.unsaved(), viewer.dialogue.unsaved()];
+            let documents = documents.into_iter().flatten();
+            documents.chain(editor.unsaved_files()).collect()
+        };
+        let imported = match viewer.import_files.take() {
+            Some((files, folder)) => {
+                let unsaved = unsaved(viewer.editor);
+                self.toolbar
+                    .import
+                    .start(&files, &folder, viewer.editor, unsaved)
+            }
+            None => self.toolbar.import.show(ui.ctx(), viewer.editor, unsaved),
+        };
+        for path in imported.iter().flat_map(|event| &event.replaced) {
+            viewer.reread(path);
         }
         for (requested, tab) in [
             (focus_problems, Tab::Problems),
@@ -745,6 +789,8 @@ struct Viewer<'a> {
     focus_dialogue: bool,
     focus_item: bool,
     asset_drop: &'a mut Option<(limb_assets::AssetPath, Vec2)>,
+    import_folder: &'a mut Option<PathBuf>,
+    import_files: &'a mut Option<(Vec<PathBuf>, PathBuf)>,
     focus_blueprint: bool,
     export_problems: &'a mut Vec<ProjectProblem>,
     viewport_texture: TextureId,
@@ -758,6 +804,17 @@ impl Viewer<'_> {
         }
         self.editor.open_item(address);
         self.focus_item = true;
+    }
+
+    /// Another version of a file took its place on the disk. Documents that
+    /// are open without edits show it too.
+    fn reread(&mut self, path: &limb_assets::AssetPath) {
+        self.blueprint
+            .reread(self.editor.asset_browser.root(), path);
+        if let Some(project) = self.editor.project() {
+            self.dialogue.reread(project, path);
+        }
+        self.editor.reread(path);
     }
 
     fn viewport_drop(&mut self, ui: &Ui, response: &egui::Response) {
@@ -821,6 +878,14 @@ impl Viewer<'_> {
                 let file = NewFile::new(kind, &folder, None);
                 self.editor
                     .queue_document(crate::toolbar::Action::NewFile(file));
+                return;
+            }
+            AssetAction::PickFiles(folder) => {
+                *self.import_folder = Some(folder);
+                return;
+            }
+            AssetAction::CopyFiles(files, folder) => {
+                *self.import_files = Some((files, folder));
                 return;
             }
             AssetAction::OpenFile(path) => return open_in_system(&path),
@@ -947,6 +1012,8 @@ impl Viewer<'_> {
         }
     }
 }
+
+const CLOSE_FIRST: &str = "Close the open window first: it waits for an answer.";
 
 fn open_in_system(path: &Path) {
     if let Err(error) = limb_launch::open_file(path) {

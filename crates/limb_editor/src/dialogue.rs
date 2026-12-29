@@ -245,6 +245,19 @@ impl DialogueEditor {
         self.doc.as_ref().is_some_and(Document::dirty)
     }
 
+    /// The open file, if it has unsaved edits.
+    pub(crate) fn unsaved(&self) -> Option<String> {
+        let document = self.doc.as_ref().filter(|doc| doc.dirty())?;
+        Some(document.address.to_string())
+    }
+
+    /// Another version of a file took its place on the disk.
+    pub(crate) fn reread(&mut self, project: &Project, address: &AssetPath) {
+        if self.doc.as_ref().is_some_and(|doc| doc.address == *address) {
+            self.open(project, address.clone());
+        }
+    }
+
     pub(crate) fn open(&mut self, project: &Project, address: AssetPath) {
         self.open_at(project, address, None);
     }

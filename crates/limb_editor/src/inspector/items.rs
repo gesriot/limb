@@ -425,6 +425,19 @@ impl ItemsInspector {
         self.document.is_some() || self.status.is_some()
     }
 
+    /// The open file, if it has unsaved edits.
+    pub(crate) fn unsaved(&self) -> Option<String> {
+        let document = self.document.as_ref().filter(|open| open.dirty())?;
+        document.address.as_ref().map(ToString::to_string)
+    }
+
+    /// Close this file. Returns whether it was open.
+    pub(crate) fn forget(&mut self, address: &AssetPath) -> bool {
+        self.document
+            .take_if(|open| open.address.as_ref() == Some(address))
+            .is_some()
+    }
+
     pub(crate) fn open(&mut self, project: ItemProject<'_>, address: Option<AssetPath>) {
         let root = project.assets;
         if let Some(open) = &self.document {

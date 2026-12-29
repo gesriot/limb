@@ -244,6 +244,20 @@ impl BlueprintEditor {
         self.document.as_ref().is_some_and(|doc| doc.dirty)
     }
 
+    /// The open file, if it has unsaved edits.
+    pub(crate) fn unsaved(&self) -> Option<String> {
+        let document = self.document.as_ref().filter(|doc| doc.dirty)?;
+        Some(document.address.clone())
+    }
+
+    /// Another version of a file took its place on the disk.
+    pub(crate) fn reread(&mut self, root: &Path, address: &AssetPath) {
+        let open = |doc: &Document| !doc.is_new && doc.address == address.to_string();
+        if self.document.as_ref().is_some_and(open) {
+            self.replace(root, OpenRequest::Existing(address.clone()));
+        }
+    }
+
     pub(crate) fn request(&mut self, root: &Path, request: OpenRequest) {
         if matches!(
             (&request, &self.document),
