@@ -198,7 +198,7 @@ fn village_pauses_when_the_player_leaves_and_names_a_key_with_two_actions() -> R
     let before = rows(&run);
     let jump = before.iter().position(|row| row == "bind_jump");
     let jump = jump.context("the row of the jump")?;
-    run.click("pause", "bind_jump")?;
+    run.click("keys", "bind_jump")?;
     run.tick()?;
     let waiting = rows(&run);
     assert_eq!(waiting[jump], "waiting_jump");
@@ -212,7 +212,7 @@ fn village_pauses_when_the_player_leaves_and_names_a_key_with_two_actions() -> R
         rows(&run)[jump..jump + 4],
         ["bind_jump", shared, "bind_interact", shared]
     );
-    run.click("pause", "reset")?;
+    run.click("keys", "reset")?;
     assert!(!warned(&run));
     run.click("pause", "continue")?;
     assert!(!run.sim.presentation().paused);
@@ -256,7 +256,8 @@ fn texts_on_screen(run: &Run, host: &mut limb_ui_egui::UiHost) -> Vec<(String, f
     shapes
         .iter()
         .filter_map(|clipped| match &clipped.shape {
-            egui::Shape::Text(text) => Some((
+            // The field for a name is empty.
+            egui::Shape::Text(text) if !text.galley.text().is_empty() => Some((
                 text.galley.text().to_owned(),
                 text.visual_bounding_rect().center().y,
             )),
@@ -284,11 +285,11 @@ fn village_menu_rows_stay_in_place_while_one_waits_for_a_key() -> Result<()> {
         host.configure(&theme, &fonts);
 
         // R heals too, so there is a warning below both rows.
-        run.click("pause", "bind_fire")?;
+        run.click("keys", "bind_fire")?;
         assert!(run.sim.capture_player_binding(ButtonBinding::Key(Key::R)));
         run.tick()?;
         let before = texts_on_screen(&run, &mut host);
-        run.click("pause", "bind_fire")?;
+        run.click("keys", "bind_fire")?;
         run.tick()?;
         let waiting = texts_on_screen(&run, &mut host);
         assert_eq!(before.len(), waiting.len());
@@ -398,7 +399,24 @@ impl Run {
         Ok(scene.mark_physics_teleport(player)?)
     }
 
+    /// After a talk the camera goes back from the face of the speaker.
+    fn wait_for_camera(&mut self) -> Result<()> {
+        let camera = self.entity("Chase camera")?;
+        let mut before = None;
+        for _ in 0..120 {
+            let pose = self.scene().component::<Transform>(camera);
+            let heading = pose.context("camera transform")?.rotation;
+            if before == Some(heading) {
+                break;
+            }
+            before = Some(heading);
+            self.tick()?;
+        }
+        Ok(())
+    }
+
     fn use_target(&mut self, name: &str, from_z: f32) -> Result<()> {
+        self.wait_for_camera()?;
         let target = self
             .scene()
             .world_position_now(self.entity(name)?)
@@ -466,6 +484,44 @@ impl Run {
 
     fn click(&mut self, panel: &str, widget: &str) -> Result<()> {
         self.ui(panel, widget, UiEvent::Click)
+    }
+
+    fn placed_text(&self, id: &str) -> Option<&limb_ui::PlacedText> {
+        let texts = self.sim.presentation().model.texts();
+        texts.iter().find(|text| text.id == id)
+    }
+
+    /// Whether the player can give this answer now.
+    fn has_answer(&self, node: &str, choice: &str) -> bool {
+        self.placed_text(&format!("{node}/{choice}"))
+            .is_some_and(|text| text.clickable)
+    }
+
+    fn answer(&mut self, node: &str, choice: &str) -> Result<()> {
+        // One more frame joins a line to the menu that follows it.
+        self.tick()?;
+        assert!(self.has_answer(node, choice), "missing {node}/{choice}");
+        let text = self.placed_text(&format!("{node}/{choice}"));
+        let text = text.context("an answer")?;
+        let id = text.widget_id();
+        // A small one at the side comes nearer first.
+        let is_aside = text.width.is_some_and(|width| width < 200.0);
+        for _ in 0..if is_aside { 2 } else { 1 } {
+            let events = &mut self.sim.presentation_mut().events;
+            events.insert(id.clone(), UiEvent::Click);
+            self.tick()?;
+        }
+        self.tick()?;
+        self.tick()
+    }
+
+    /// What the speaker says must have these words.
+    fn check_said(&self, words: &str) {
+        let said = self.placed_text("said").map(|text| text.text.as_str());
+        assert!(
+            said.is_some_and(|said| said.contains(words)),
+            "{words:?} is not in {said:?}"
+        );
     }
 
     fn player_items(&self, id: &str) -> u32 {
@@ -596,23 +652,21 @@ fn village_quest_restores_reputation_journal_dialogue_and_interior() -> Result<(
     assert!(run.sim.journal().all_entries().is_empty());
 
     run.use_target("Elin", 1.05)?;
-    run.check_node("greet");
-    run.click("dialogue:greet", "next")?;
-    run.click("dialogue:hub", "choice-insult")?;
+    run.check_said("New to Alderbrook?");
+    run.answer("hub", "insult")?;
     run.fact("village.reputation", &Fact::Number(-1.0))?;
-    run.click("dialogue:insult", "next")?;
-    assert!(!run.widget("dialogue:hub", "choice-bell"));
-    assert!(run.widget("dialogue:hub", "choice-refusal"));
-    run.click("dialogue:hub", "choice-goodbye")?;
+    run.check_said("Mind your words.");
+    assert!(!run.has_answer("hub", "bell"));
+    assert!(run.has_answer("hub", "refusal"));
+    run.answer("hub", "goodbye")?;
 
     run.use_target("Repair the sign", 1.10)?;
     run.fact("village.reputation", &Fact::Number(1.0))?;
     assert!(run.scene().find_by_name("Repair the sign").is_none());
     run.use_target("Elin", 1.05)?;
-    run.check_node("greet_again");
-    run.click("dialogue:greet_again", "next")?;
-    run.click("dialogue:hub", "choice-bell")?;
-    run.check_node("briefing");
+    run.check_said("Back already?");
+    run.answer("hub", "bell")?;
+    run.check_said("The mill bell hasn't rung");
     run.fact("bell.briefed", &Fact::Bool(true))?;
     let briefing = "journal-bell-briefing";
     let pickup = "journal-bell-weight";
@@ -632,11 +686,11 @@ fn village_quest_restores_reputation_journal_dialogue_and_interior() -> Result<(
 
     let mut run = Run::open(&project, store.clone())?;
     run.tap(Key::F9)?;
-    run.check_node("briefing");
+    run.tick()?;
+    run.check_said("The mill bell hasn't rung");
     run.check_note();
     run.fact("village.reputation", &Fact::Number(1.0))?;
-    run.click("dialogue:briefing", "next")?;
-    run.click("dialogue:hub", "choice-goodbye")?;
+    run.answer("hub", "goodbye")?;
     if run.widget("journal", "close-journal") {
         run.click("journal", "close-journal")?;
     }
@@ -684,11 +738,10 @@ fn village_quest_restores_reputation_journal_dialogue_and_interior() -> Result<(
     run.click("player-inventory", "close-inventory")?;
     run.use_target("Mill exit", -1.32)?;
     run.use_target("Elin", 1.05)?;
-    run.check_node("greet_hat");
-    run.click("dialogue:greet_hat", "next")?;
-    assert!(!run.widget("dialogue:hub", "choice-bell"));
-    run.click("dialogue:hub", "choice-bring")?;
-    run.click("dialogue:offer_return", "choice-return")?;
+    run.check_said("That is a good hat.");
+    assert!(!run.has_answer("hub", "bell"));
+    run.answer("hub", "bring")?;
+    run.answer("offer_return", "return")?;
     run.check_node("restored");
     assert_eq!(
         run.player_items("counterweight"),
@@ -820,16 +873,15 @@ fn village_gear_transfers_survives_scenes_and_changes_elins_greeting() -> Result
     run.check_scene(village::STREET);
     assert!(attached(&run, "head")?);
     run.use_target("Elin", 1.05)?;
-    run.check_node("greet_hat");
-    run.click("dialogue:greet_hat", "next")?;
-    run.click("dialogue:hub", "choice-goodbye")?;
+    run.check_said("That is a good hat.");
+    run.answer("hub", "goodbye")?;
     run.tap(Key::I)?;
     run.transfer(gear, pack, "straw_hat", 0, 1)?;
     assert_eq!(run.player_items("straw_hat"), 1);
     assert!(!attached(&run, "head")?);
     run.tap(Key::I)?;
     run.use_target("Elin", 1.05)?;
-    run.check_node("greet_again");
+    run.check_said("Back already?");
     Ok(())
 }
 
@@ -883,9 +935,8 @@ fn village_chatter_changes_after_nightfall() -> Result<()> {
     )?;
 
     run.use_target("Elin", 1.05)?;
-    run.click("dialogue:greet", "next")?;
-    run.click("dialogue:hub", "choice-weather")?;
-    run.check_node("day");
+    run.answer("hub", "weather")?;
+    run.check_said("In the daytime");
     run.tap(Key::Escape)?;
     assert!(run.sim.dialogue().is_none());
 
@@ -896,9 +947,106 @@ fn village_chatter_changes_after_nightfall() -> Result<()> {
     }
     assert_eq!(run.sim.clock().time().hour, 20);
     run.use_target("Elin", 1.05)?;
-    run.click("dialogue:greet_again", "next")?;
-    run.click("dialogue:hub", "choice-weather")?;
-    run.check_node("night");
+    run.answer("hub", "weather")?;
+    run.check_said("At night");
+    Ok(())
+}
+
+#[test]
+fn alderbrook_has_the_standard_arc_of_answers() {
+    let standard = include_str!("../../../assets/scripts/std/answer_arc.luau");
+    let own = include_str!("../../../examples/village/assets/scripts/std/answer_arc.luau");
+    assert_eq!(standard, own);
+}
+
+#[test]
+fn village_answers_open_a_second_arc_and_keys_lead_back() -> Result<()> {
+    let project = Project::open(root())?;
+    let slots = tempfile::tempdir()?;
+    let store = SlotStore::new(slots.path().into(), project.id().into());
+    let mut run = Run::open(&project, store)?;
+    let clickable = |run: &Run, id: &str| run.placed_text(id).map(|text| text.clickable);
+    run.wait_for_camera()?;
+    let away = run.position("Chase camera")?;
+
+    run.use_target("Elin", 1.05)?;
+    run.tick()?;
+    // Bell, weather and village can be answered, the rest waits at the side.
+    assert_eq!(clickable(&run, "hub/bell"), Some(true));
+    let long = "This village is falling apart.";
+    assert_ne!(run.placed_text("hub/insult").context("side")?.text, long);
+    run.input.add_mouse_wheel(-1.0);
+    for _ in 0..60 {
+        run.tick()?;
+    }
+    assert_eq!(run.placed_text("hub/insult").context("near")?.text, long);
+    // The wheel has moved the keys along: Q is the weather, W the village.
+    run.tap(Key::W)?;
+    run.tick()?;
+    run.check_said("It is a small place");
+    assert_eq!(clickable(&run, "hub/about"), Some(false));
+    assert_eq!(clickable(&run, "about/mill"), Some(true));
+    run.tap(Key::Q)?;
+    run.tick()?;
+    run.check_said("Rowan's.");
+    assert_eq!(clickable(&run, "about/mill"), Some(true));
+
+    // The face is above the words, and the camera is near it.
+    for _ in 0..120 {
+        run.tick()?;
+    }
+    let (camera, elin) = (run.position("Chase camera")?, run.position("Elin")?);
+    let distance = (camera - elin).length();
+    assert!(distance < 1.8, "{distance} m from the speaker");
+
+    run.tap(Key::A)?;
+    run.check_said("New to Alderbrook?");
+    assert_eq!(clickable(&run, "hub/about"), Some(true));
+    assert!(run.placed_text("about/mill").is_none());
+    run.answer("hub", "about")?;
+    run.tap(Key::D)?;
+    run.check_node("hub");
+    run.tap(Key::C)?;
+    assert!(run.sim.dialogue().is_none());
+    run.wait_for_camera()?;
+    let (camera, player) = (run.position("Chase camera")?, run.position("Player")?);
+    let start = Vec3::new(0.0, 0.92, 4.9);
+    assert!(((camera - player).length() - (away - start).length()).abs() < 0.5);
+    Ok(())
+}
+
+#[test]
+fn village_miller_talks_about_topics_that_the_player_has_heard_of() -> Result<()> {
+    let project = Project::open(root())?;
+    let slots = tempfile::tempdir()?;
+    let store = SlotStore::new(slots.path().into(), project.id().into());
+    let mut run = Run::open(&project, store)?;
+
+    run.use_target("Rowan", 1.05)?;
+    run.tick()?;
+    run.check_node("first");
+    // The greeting names the mill, and with it he tells about the bell.
+    for topic in ["topic-mill", "topic-bell"] {
+        assert!(run.widget("topic-list", topic), "{topic}");
+    }
+    assert!(!run.widget("topic-list", "topic-brook"));
+    run.ui("topics:first", "line", UiEvent::Text("mill".into()))?;
+    run.check_node("grandfather");
+    run.click("topic-list", "topic-brook")?;
+    run.check_node("water");
+    run.click("topic-list", "topic-bell")?;
+    run.ui(
+        "topics:silent",
+        "line",
+        UiEvent::Text("counterweight".into()),
+    )?;
+    // A question is answered before the talk goes on.
+    assert!(!run.widget("topic-list", "topic-mill"));
+    run.click("topics:lost", "choice-blame")?;
+    run.check_node("offended");
+    assert!(run.widget("topic-list", "topic-counterweight"));
+    run.tap(Key::C)?;
+    assert!(run.sim.dialogue().is_none());
     Ok(())
 }
 

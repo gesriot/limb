@@ -2,7 +2,7 @@
 //! of scene IO and does not allocate when there are no queued game commands.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
     time::Duration,
@@ -226,6 +226,11 @@ impl Simulation {
 
     pub fn dialogue_memories(&self) -> &BTreeMap<Uuid, DialogueMemory> {
         self.context().dialogue.memories()
+    }
+
+    /// Topics the player has heard of, by the path of their file.
+    pub fn known_topics(&self) -> &BTreeMap<String, BTreeSet<String>> {
+        self.context().dialogue.known_topics()
     }
 
     /// The authored title key, if the group still exists in the project catalog.
@@ -640,6 +645,7 @@ impl Simulation {
             &context.game.catalog,
             &context.scene,
             &context.game.items,
+            context.presentation.localization.as_ref(),
         );
         Ok(())
     }

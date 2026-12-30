@@ -17,6 +17,7 @@ use limb_scene::{
 use limb_scripting::ScriptPropSchema;
 
 const EXTENSION: &str = ".dialogue.ron";
+const TOPICS: &str = limb_topics::files::EXTENSION;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProjectProblem {
@@ -268,7 +269,7 @@ pub fn validate_dialogue_project(project: &Project) -> Vec<ProjectProblem> {
                     .filter(|value| value.matches_default(default))
                     .unwrap_or(default);
                 if let ScriptPropValue::Asset(path) = value
-                    && has_suffix(Path::new(path), EXTENSION)
+                    && is_dialogue(path)
                 {
                     effective.insert(path.as_str());
                 }
@@ -277,13 +278,17 @@ pub fn validate_dialogue_project(project: &Project) -> Vec<ProjectProblem> {
             // sidecar is missing or has since been changed to another type.
             for value in script.props.values() {
                 if let ScriptPropValue::Asset(path) = value
-                    && has_suffix(Path::new(path), EXTENSION)
+                    && is_dialogue(path)
                 {
                     effective.insert(path.as_str());
                 }
             }
             for path in effective {
                 let address = confined_dialogue(&root_canonical, path);
+                if address.is_some() && has_suffix(Path::new(path), TOPICS) {
+                    // The check of topics looks inside.
+                    continue;
+                }
                 let Some((graph_file, graph, unbound)) =
                     address.as_ref().and_then(|file| graphs.get(file))
                 else {
@@ -341,10 +346,17 @@ fn graph_problem(file: &Path, error: GraphProblem) -> ProjectProblem {
     }
 }
 
+/// A graph or a file of topics.
+fn is_dialogue(path: &str) -> bool {
+    [EXTENSION, TOPICS]
+        .iter()
+        .any(|suffix| has_suffix(Path::new(path), suffix))
+}
+
 fn confined_dialogue(root: &Path, text: &str) -> Option<PathBuf> {
     let path: AssetPath = text.parse().ok()?;
     let path = path.to_string();
-    if path.contains('#') || !has_suffix(Path::new(&path), EXTENSION) {
+    if path.contains('#') || !is_dialogue(&path) {
         return None;
     }
     let file = fs::canonicalize(root.join(path)).ok()?;
@@ -467,6 +479,19 @@ mod tests {
         )?;
         let problems = validate_dialogue_project(&project);
         assert!(problems.is_empty(), "{problems:?}");
+
+        // A file of topics only has to be there.
+        for (exists, problems) in [(false, 1), (true, 0)] {
+            let topics = root.join("gate.topics.ron");
+            if exists {
+                fs::write(topics, "(version: 1, topics: {})")?;
+            }
+            fs::write(
+                &sidecar,
+                r#"{ "faction": String("guard"), "dialogue": Asset("gate.dialogue.ron"), "talk": Asset("gate.topics.ron") }"#,
+            )?;
+            assert_eq!(validate_dialogue_project(&project).len(), problems);
+        }
         Ok(())
     }
 }

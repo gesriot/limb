@@ -2102,6 +2102,8 @@ dependencies = [
  "limb_render",
  "limb_scene",
  "limb_scripting",
+ "limb_topics",
+ "limb_topics_ui",
  "limb_ui",
  "limb_ui_egui",
  "pollster",
@@ -2133,6 +2135,7 @@ dependencies = [
  "limb_project",
  "limb_scene",
  "limb_scripting",
+ "limb_topics",
  "limb_ui",
  "limb_ui_egui",
  "tempfile",
@@ -2344,6 +2347,7 @@ dependencies = [
  "limb_physics",
  "limb_project",
  "limb_scene",
+ "limb_topics",
  "limb_ui",
  "mlua",
  "notify",
@@ -2354,6 +2358,33 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "windows-sys 0.101.0",
+]
+
+[[package]]
+name = "limb_topics"
+version = "0.1.0"
+dependencies = [
+ "fluent-bundle",
+ "fluent-syntax",
+ "limb_assets",
+ "limb_gameplay",
+ "limb_project",
+ "limb_scene",
+ "ron",
+ "serde",
+ "tempfile",
+ "thiserror 2.0.21",
+ "unic-langid",
+]
+
+[[package]]
+name = "limb_topics_ui"
+version = "0.1.0"
+dependencies = [
+ "egui",
+ "egui-snarl",
+ "limb_gameplay",
+ "limb_topics",
 ]
 
 [[package]]

@@ -12,6 +12,8 @@ members = [
     "crates/limb_gameplay",
     "crates/limb_project",
     "crates/limb_localization",
+    "crates/limb_topics",
+    "crates/limb_topics_ui",
     "crates/limb_ui",
     "crates/limb_ui_egui",
     "crates/limb_launch",
@@ -42,6 +44,8 @@ limb_project = { path = "crates/limb_project" }
 limb_launch = { path = "crates/limb_launch" }
 limb_package = { path = "crates/limb_package" }
 limb_localization = { path = "crates/limb_localization" }
+limb_topics = { path = "crates/limb_topics" }
+limb_topics_ui = { path = "crates/limb_topics_ui" }
 limb_ui = { path = "crates/limb_ui" }
 limb_ui_egui = { path = "crates/limb_ui_egui" }
 limb_scripting = { path = "crates/limb_scripting" }

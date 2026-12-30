@@ -1,0 +1,233 @@
+(
+    version: 1,
+    entities: [
+        (
+            uuid: "00000000-0000-0000-0000-000000000001",
+            parent: None,
+            components: {
+                "Tag": "Camera",
+                "CameraComponent": {
+                    "vertical_fov": 1.0471976,
+                    "near": 0.1,
+                    "far": 1000.0,
+                    "ev100": 9.7,
+                },
+                "Transform": {
+                    "position": [0.0, 2.2, 6.0],
+                    "rotation": [-0.17364818, 0.0, 0.0, 0.98480775],
+                    "scale": [1.0, 1.0, 1.0],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000002",
+            parent: None,
+            components: {
+                "Tag": "Sun",
+                "LightComponent": {
+                    "kind": {"kind": "Directional"},
+                    "color": [1.0, 1.0, 1.0],
+                    "intensity": 10000.0,
+                },
+                "Transform": {
+                    "position": [0.0, 3.0, 0.0],
+                    "rotation": [-0.42261827, 0.0, 0.0, 0.9063078],
+                    "scale": [1.0, 1.0, 1.0],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000003",
+            parent: None,
+            components: {
+                "Tag": "Ground",
+                "MeshComponent": {
+                    "mesh": "builtin://plane",
+                    "material": "builtin://default_material",
+                },
+                "Transform": {
+                    "position": [0.0, 0.0, 0.0],
+                    "rotation": [0.0, 0.0, 0.0, 1.0],
+                    "scale": [16.0, 1.0, 16.0],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000010",
+            parent: None,
+            components: {
+                "Tag": "Mira",
+                "MeshComponent": {
+                    "mesh": "builtin://cube",
+                    "material": "builtin://default_material",
+                },
+                "ScriptComponent": {
+                    "path": "scripts/townsfolk.luau",
+                    "props": {
+                        "home": {
+                            "kind": "String",
+                            "value": "saltmere",
+                        },
+                        "name": {
+                            "kind": "String",
+                            "value": "saltmere-mira",
+                        },
+                        "role": {
+                            "kind": "String",
+                            "value": "netmaker",
+                        },
+                    },
+                },
+                "Transform": {
+                    "position": [-3.0, 0.9, 0.0],
+                    "rotation": [0.0, 0.0, 0.0, 1.0],
+                    "scale": [0.5, 1.8, 0.5],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000011",
+            parent: None,
+            components: {
+                "Tag": "Bram",
+                "MeshComponent": {
+                    "mesh": "builtin://cube",
+                    "material": "builtin://default_material",
+                },
+                "ScriptComponent": {
+                    "path": "scripts/townsfolk.luau",
+                    "props": {
+                        "group": {
+                            "kind": "String",
+                            "value": "watch",
+                        },
+                        "home": {
+                            "kind": "String",
+                            "value": "saltmere",
+                        },
+                        "name": {
+                            "kind": "String",
+                            "value": "saltmere-bram",
+                        },
+                        "role": {
+                            "kind": "String",
+                            "value": "harbor_master",
+                        },
+                    },
+                },
+                "Transform": {
+                    "position": [-1.5, 0.9, 0.0],
+                    "rotation": [0.0, 0.0, 0.0, 1.0],
+                    "scale": [0.5, 1.8, 0.5],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000012",
+            parent: None,
+            components: {
+                "Tag": "Odo",
+                "MeshComponent": {
+                    "mesh": "builtin://cube",
+                    "material": "builtin://default_material",
+                },
+                "ScriptComponent": {
+                    "path": "scripts/townsfolk.luau",
+                    "props": {
+                        "group": {
+                            "kind": "String",
+                            "value": "watch",
+                        },
+                        "home": {
+                            "kind": "String",
+                            "value": "saltmere",
+                        },
+                        "name": {
+                            "kind": "String",
+                            "value": "saltmere-odo",
+                        },
+                        "role": {
+                            "kind": "String",
+                            "value": "guard",
+                        },
+                    },
+                },
+                "Transform": {
+                    "position": [0.0, 0.9, 0.0],
+                    "rotation": [0.0, 0.0, 0.0, 1.0],
+                    "scale": [0.5, 1.8, 0.5],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000013",
+            parent: None,
+            components: {
+                "Tag": "Agna",
+                "MeshComponent": {
+                    "mesh": "builtin://cube",
+                    "material": "builtin://default_material",
+                },
+                "ScriptComponent": {
+                    "path": "scripts/townsfolk.luau",
+                    "props": {
+                        "group": {
+                            "kind": "String",
+                            "value": "smugglers",
+                        },
+                        "home": {
+                            "kind": "String",
+                            "value": "gull_rock",
+                        },
+                        "name": {
+                            "kind": "String",
+                            "value": "saltmere-agna",
+                        },
+                        "role": {
+                            "kind": "String",
+                            "value": "smuggler",
+                        },
+                    },
+                },
+                "Transform": {
+                    "position": [1.5, 0.9, 0.0],
+                    "rotation": [0.0, 0.0, 0.0, 1.0],
+                    "scale": [0.5, 1.8, 0.5],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000014",
+            parent: None,
+            components: {
+                "Tag": "Pip",
+                "MeshComponent": {
+                    "mesh": "builtin://cube",
+                    "material": "builtin://default_material",
+                },
+                "ScriptComponent": {
+                    "path": "scripts/townsfolk.luau",
+                    "props": {
+                        "home": {
+                            "kind": "String",
+                            "value": "saltmere",
+                        },
+                        "name": {
+                            "kind": "String",
+                            "value": "saltmere-pip",
+                        },
+                        "role": {
+                            "kind": "String",
+                            "value": "child",
+                        },
+                    },
+                },
+                "Transform": {
+                    "position": [3.0, 0.9, 0.0],
+                    "rotation": [0.0, 0.0, 0.0, 1.0],
+                    "scale": [0.5, 1.8, 0.5],
+                },
+            },
+        ),
+    ],
+)

@@ -1,0 +1,15 @@
+(
+    version: 1,
+    facts: {
+        "lighthouse.stage": Number(0.0),
+        "player.wanted": Bool(false),
+        "watch.member": Bool(false),
+    },
+    journal: {
+        "lighthouse": (title: "saltmere-quest-lighthouse"),
+    },
+    speaker: {
+        "met": Bool(false),
+        "trust": Number(50.0),
+    },
+)

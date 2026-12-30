@@ -14,7 +14,7 @@ village-saved-copy = Игра сохранена. Прежний файл не �
 village-save-failed = Игра не сохранена. { $reason ->
     [unreadable] Прежний файл в этой ячейке не читается.
     [backup_failed] Прежний файл не читается, и сделать его копию не удалось.
-    [write_failed] Файл не записывается. Проверьте свободное место на диске.
+    [write_failed] Файл не записывается. Проверьте, что он доступен для записи и на диске есть место.
    *[other] Причина записана в журнале.
 }
 village-load-failed = { $reason ->
@@ -52,6 +52,11 @@ village-mouse = Чувствительность мыши
 village-talk = Поговорить
 village-talk-hint = Начать разговор.
 village-dialogue-next = Дальше
+village-talk-back = Назад
+village-talk-start = В начало
+village-talk-end = Закончить разговор
+village-talk-topics = Темы
+village-talk-leave = [{ $key }] Закончить разговор
 village-journal-hud = [{ $key }] Журнал
 village-journal-hud-unread = [{ $key }] Журнал (непрочитано: { $count })
 village-journal-title = Журнал

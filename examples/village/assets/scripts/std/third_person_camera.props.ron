@@ -7,6 +7,8 @@
     // While a script aims: the distance, and how far to the right.
     "aim_distance": Number(2.0),
     "aim_side": Number(0.6),
+    // In a talk: from the origin of the speaker up to the face.
+    "face": Number(0.7),
     "sensitivity": Number(0.125),
     "min_pitch": Number(-70.0),
     "max_pitch": Number(45.0),

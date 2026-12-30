@@ -593,7 +593,8 @@ impl<'a> Builder<'a> {
         // every later authored entity retains its identity in both scenes.
         self.next += 4;
         let player_id = self.scene.uuid(player).context("village player UUID")?;
-        let (mut pose, script) = chase_camera::chase_camera(player_id, start, mill.then_some(3.1));
+        let (mut pose, mut script) =
+            chase_camera::chase_camera(player_id, start, mill.then_some(3.1));
         if mill {
             // The authored first frame is already on the inside of the door.
             pose.position -= pose.rotation * Vec3::Z * 1.45;
@@ -638,6 +639,10 @@ impl<'a> Builder<'a> {
             }
         };
         self.scene.set_post_process(camera, post)?;
+        // The villagers stand on their soles 0.92 m under their origin.
+        script
+            .props
+            .insert("face".into(), ScriptPropValue::Number(0.9));
         self.scene.set_script(camera, script)?;
         self.scene.set_audio_listener(camera, AudioListener)?;
         Ok(())
@@ -1007,6 +1012,11 @@ impl<'a> Builder<'a> {
         script
             .props
             .insert("role".into(), ScriptPropValue::String(role.into()));
+        if !steward {
+            // Elin talks along a graph, the default of the script.
+            let topics = ScriptPropValue::Asset("topics/alderbrook.topics.ron".into());
+            script.props.insert("dialogue".into(), topics);
+        }
         self.interact(resident, "talk", 2.4, script)?;
         let visual = self.entity(&format!("{tag} coat"), Vec3::ZERO)?;
         self.rotate(visual, Quat::from_rotation_y(std::f32::consts::PI))?;

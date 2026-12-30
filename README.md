@@ -215,7 +215,11 @@ managed files.
 
 `Dialogue.current()` returns localization keys and arguments for
 `Loc.t` plus only the choices the player can actually select. Pass a stable
-choice ID to `Dialogue.choose(id)`, not a list index. Use dialogue effects
+choice ID to `Dialogue.choose(id)`, not a list index. `Dialogue.back(steps)`
+returns to an earlier menu, one step without a number; what has already happened
+in the talk stays, and nothing happens twice. `current.depth` is how many menus
+one can go back, and `current.previous` is the last of them with the answer that
+was given: `node`, `chosen` and `choices`. Use dialogue effects
 `journal("token", "journal-token-known")` and
 `journal_status("token", "done")`, or call
 `Journal.add(group, key[, args])` and `Journal.set_status(group, status)`
@@ -229,6 +233,51 @@ dialogue or journal data. `Journal.entries(group | nil)` reads one section;
 `nil` is the ungrouped notes section. `Journal.edit` and `Journal.revert`
 alter or restore the display text; only own notes from `Journal.add_note`
 can be removed. The read-only **Game State** panel also shows the journal.
+
+`scripts/std/answer_arc.luau` draws a talk without any panel: the words of the
+speaker, and below them an arc of answers. The menu that led here stays under it
+with the answer that was given, so there are two arcs at most. **Q**, **W** and
+**E** give the three answers in the middle, a click gives any of them, and the
+wheel brings the others closer. **A** goes one menu back, **D** to the first one,
+and **C** ends the talk:
+
+```lua
+local arc = require("scripts/std/answer_arc")
+
+on_ui = function(self, ui)
+    local room = arc.show(self, ui, Dialogue.current(), {
+        dt = self.dt, name = "Elin",
+        next = "Next", back = "Back", start = "To the start", finish = "Leave",
+    })
+end
+```
+
+`room` is the part of the screen over the words, or nil when nobody talks. Pass it
+to the standard camera with `camera:send("talk", { speaker = entity, room = room })`,
+and it shows the face of the speaker there, however long the text is;
+`camera:send("talk", false)` brings it back. Its property `face` is the height of
+the face over the origin of the speaker. The arc needs the actions `answer_left`,
+`answer_middle`, `answer_right`, `talk_back`, `talk_start` and `talk_end` and the
+axis `answer_scroll` in `project.ron`; Alderbrook has them all.
+
+A widget of your own can place texts anywhere: `ui:size()` returns the width and
+height of the screen in points, and `ui:text(id, text, x, y, options)` draws a text
+there without a panel. The options are `pivot` (such as `"bottom"`), `width`, `size`,
+`color`, `opacity` and `clickable`; the result has `clicked`, `hovered`, `width` and
+`height` of the previous frame.
+
+### Topics
+
+The second kind of talk is about topics: the player asks about anything they have
+heard of, and everybody has their own answers. **New → Topics** in **Asset Browser**
+makes a `*.topics.ron` file, and the **Topics** tab edits it: the lists of topics,
+NPCs and quests with whatever belongs to each, a graph of answers, conditions, and a
+trial talk. `Dialogue.start` accepts such a file like a graph. `current.topics` then
+lists what one can ask about, `current.links` has the places of topics in the text,
+and `Dialogue.ask(id)` asks. `panel:linked_text(id, text, links)` draws a text with
+links and returns the ID of the clicked one. `Dialogue.call(path, entity, name)`
+gives a single line for a script, like a shout of a guard. The manual, with the file
+format, is [docs/topics.md](docs/topics.md), in Russian.
 
 ### Game audio
 
@@ -584,7 +633,8 @@ I for inventory, the mouse buttons to strike and block, and Escape for the pause
 menu. Start with Elin by the notice board. **F6**
 compares the camera's stylized look with the baseline, and **]** advances the
 clock an hour. Outside, the sun rises at 06:00 and sets at 20:30; at night,
-moonlight and warm lanterns light the street. The mill keeps its authored
+moonlight and warm lanterns light the street. Elin talks with an arc of answers
+from a graph, and Rowan answers about topics. The mill keeps its authored
 lighting. F6 toggles only camera effects, not the daylight cycle.
 
 ### Terrain

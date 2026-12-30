@@ -117,6 +117,15 @@ return {
             end
             State.set("visible", table.concat(choices, ","))
             State.set("displayed_node", current.node)
+            local way = tostring(current.depth)
+            if current.previous then
+                local ids = {}
+                for _, choice in current.previous.choices do
+                    table.insert(ids, choice.id)
+                end
+                way ..= ` {current.previous.node}/{current.previous.chosen} ({table.concat(ids, ",")})`
+            end
+            State.set("way", if current.next_is_menu then way .. " menu" else way)
             State.set("disposition", Dialogue.memory(current.speaker, "disposition"))
             if current.check then
                 State.set("last_check", current.check.success)
@@ -188,6 +197,10 @@ return {
             Dialogue.continue()
         elseif op == "finish" then
             Dialogue.finish()
+        elseif op == "back" then
+            Dialogue.back()
+        elseif op == "beginning" then
+            Dialogue.back(99)
         elseif op ~= nil and op ~= "" then
             assert(current ~= nil)
             Dialogue.choose(op)
@@ -270,6 +283,91 @@ return {
         self.step("try")?;
         Ok(())
     }
+}
+
+#[test]
+fn the_player_goes_back_through_menus_and_nothing_happens_twice() -> Result<()> {
+    let graph = r#"
+(
+    version: 1,
+    start: "hello",
+    nodes: {
+        "hello": Say(text: Some("hello"), effects: ["fact(\"skill\") += 1"], next: Next("hub")),
+        "hub": Say(next: Choices([
+            (id: "work", text: "work", target: "work"),
+            (id: "once", text: "once", target: "work", condition: Some("not fact(\"flag\")")),
+            (id: "bye", text: "bye", target: "end"),
+        ])),
+        "work": Say(text: Some("work"), effects: ["fact(\"skill\") += 10", "fact(\"flag\") = true"], next: Choices([
+            (id: "pay", text: "pay", target: "pay"),
+            (id: "other", text: "other", target: "hub"),
+        ])),
+        "pay": Say(text: Some("pay"), next: Choices([
+            (id: "more", text: "more", target: "deal"),
+            (id: "never", text: "never", target: "never"),
+        ])),
+        "deal": Say(text: Some("deal"), next: Next("hub")),
+        "never": Say(text: Some("never"), effects: ["close(\"pay\")"], next: Next("hub")),
+    },
+)
+"#;
+    let mut scene = DialogueFixture::with_graph(graph, GOOD_RULES)?;
+    let set = |scene: &mut DialogueFixture, key, value| {
+        scene.game.context_mut().game.facts.set(key, value)
+    };
+    set(&mut scene, "flag", Fact::Bool(false))?;
+    let way =
+        |scene: &DialogueFixture, expected: &str| scene.fact("way", Fact::String(expected.into()));
+    scene.step("guard")?;
+    // The driver sees a node in the frame after it is reached.
+    scene.step("")?;
+    way(&scene, "0 menu")?;
+    scene.step("back")?;
+    scene.node("hello");
+    scene.step("continue")?;
+    scene.step("once")?;
+    scene.node("work");
+    // What was taken stays in the menu, though its condition is over.
+    scene.step("")?;
+    way(&scene, "1 hub/once (work,once,bye)")?;
+    scene.step("pay")?;
+    scene.step("")?;
+    way(&scene, "2 work/pay (pay,other)")?;
+
+    scene.step("back")?;
+    scene.node("work");
+    scene.step("")?;
+    way(&scene, "1 hub/once (work,once,bye)")?;
+    scene.step("back")?;
+    scene.node("hub");
+    scene.fact("skill", Fact::Number(41.0))?;
+    let memory = &scene.game.dialogue_memories()[&scene.guard];
+    assert_eq!(memory.visits[GRAPH_PATH]["hub"], 1);
+    scene.step("")?;
+    way(&scene, "0")?;
+    scene.fact("visible", Fact::String("work,bye".into()))?;
+
+    // A menu that is reached again is no deeper than it was.
+    scene.step("work")?;
+    scene.step("other")?;
+    scene.step("")?;
+    way(&scene, "0")?;
+    for op in ["work", "pay"] {
+        scene.step(op)?;
+    }
+    let active = scene.game.dialogue().context("the talk goes on")?;
+    assert_eq!(active.trail.len(), 2);
+    scene.step("beginning")?;
+    scene.node("hub");
+    // A closed menu is passed by.
+    for op in ["work", "pay", "never"] {
+        scene.step(op)?;
+    }
+    scene.step("")?;
+    way(&scene, "2 work/pay (pay,other) menu")?;
+    scene.step("back")?;
+    scene.node("work");
+    Ok(())
 }
 
 #[test]

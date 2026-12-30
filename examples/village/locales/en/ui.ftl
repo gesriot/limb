@@ -14,7 +14,7 @@ village-saved-copy = The game is saved. The older file could not be read, and it
 village-save-failed = The game is not saved. { $reason ->
     [unreadable] The older file in this slot cannot be read.
     [backup_failed] The older file cannot be read, and its copy could not be made.
-    [write_failed] The file cannot be written. Check the free space on the disk.
+    [write_failed] The file cannot be written. Check that it is not read-only and that the disk has free space.
    *[other] The reason is in the log.
 }
 village-load-failed = { $reason ->
@@ -52,6 +52,11 @@ village-mouse = Mouse sensitivity
 village-talk = Talk
 village-talk-hint = Start a conversation.
 village-dialogue-next = Next
+village-talk-back = Back
+village-talk-start = To the start
+village-talk-end = End the talk
+village-talk-topics = Topics
+village-talk-leave = [{ $key }] End the talk
 village-journal-hud = [{ $key }] Journal
 village-journal-hud-unread = [{ $key }] Journal ({ $count } unread)
 village-journal-title = Journal

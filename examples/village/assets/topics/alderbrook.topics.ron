@@ -1,0 +1,163 @@
+(
+    version: 1,
+    args: {
+        "speaker": "speaker.name",
+    },
+    topics: {
+        "greeting": (
+            kind: Greeting,
+            answers: [
+                (
+                    id: "first",
+                    conditions: [
+                        "mem.greetings < 1",
+                    ],
+                    effects: [
+                        "mem.greetings += 1",
+                    ],
+                    opens: [
+                        "bell",
+                    ],
+                ),
+                (
+                    id: "again",
+                    effects: [
+                        "mem.greetings += 1",
+                    ],
+                    opens: [
+                        "bell",
+                        "mill",
+                    ],
+                ),
+            ],
+        ),
+        "bell": (
+            forms: {
+                "ru": [
+                    "колокола",
+                    "колоколу",
+                    "колоколом",
+                    "колоколе",
+                ],
+            },
+            answers: [
+                (
+                    id: "rings",
+                    conditions: [
+                        "fact(\"bell.restored\")",
+                    ],
+                ),
+                (
+                    id: "silent",
+                ),
+            ],
+        ),
+        "brook": (
+            forms: {
+                "ru": [
+                    "ручья",
+                    "ручью",
+                    "ручьём",
+                    "ручье",
+                ],
+            },
+            answers: [
+                (
+                    id: "water",
+                ),
+            ],
+        ),
+        "counterweight": (
+            forms: {
+                "ru": [
+                    "противовеса",
+                    "противовесу",
+                    "противовесом",
+                    "противовесе",
+                ],
+            },
+            answers: [
+                (
+                    id: "returned",
+                    conditions: [
+                        "fact(\"bell.restored\")",
+                    ],
+                ),
+                (
+                    id: "found",
+                    conditions: [
+                        "item(\"counterweight\") >= 1",
+                    ],
+                ),
+                (
+                    id: "lost",
+                    choices: [
+                        (
+                            id: "blame",
+                            to: [
+                                Answer("offended"),
+                            ],
+                        ),
+                        (
+                            id: "search",
+                            to: [
+                                Answer("bench"),
+                            ],
+                        ),
+                    ],
+                ),
+                (
+                    id: "offended",
+                    reply: true,
+                ),
+                (
+                    id: "bench",
+                    reply: true,
+                ),
+            ],
+        ),
+        "elin": (
+            answers: [
+                (
+                    id: "steward",
+                ),
+            ],
+        ),
+        "hat": (
+            forms: {
+                "ru": [
+                    "шляпы",
+                    "шляпе",
+                    "шляпу",
+                    "шляпой",
+                ],
+            },
+            answers: [
+                (
+                    id: "same",
+                    conditions: [
+                        "equipped(\"straw_hat\")",
+                    ],
+                ),
+                (
+                    id: "straw",
+                ),
+            ],
+        ),
+        "mill": (
+            forms: {
+                "ru": [
+                    "мельницы",
+                    "мельнице",
+                    "мельницу",
+                    "мельницей",
+                ],
+            },
+            answers: [
+                (
+                    id: "grandfather",
+                ),
+            ],
+        ),
+    },
+)

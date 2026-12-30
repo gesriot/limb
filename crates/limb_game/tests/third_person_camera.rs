@@ -6,8 +6,8 @@ use limb_assets::AssetServer;
 use limb_core::{InputState, Key};
 use limb_game::Simulation;
 use limb_scene::{
-    CharacterController, ColliderComponent, Entity, RenderGlobalTransform, RigidBodyComponent,
-    RigidBodyKind, Scene, ScriptComponent, ScriptPropValue, Transform, Uuid,
+    CameraComponent, CharacterController, ColliderComponent, Entity, RenderGlobalTransform,
+    RigidBodyComponent, RigidBodyKind, Scene, ScriptComponent, ScriptPropValue, Transform, Uuid,
 };
 use tempfile::TempDir;
 
@@ -277,6 +277,85 @@ fn alderbrook_has_the_standard_camera_and_only_adds_its_look() {
         PROPS,
         include_str!("../../../examples/village/assets/scripts/std/third_person_camera.props.ron")
     );
+}
+
+#[test]
+fn a_talk_brings_the_camera_to_the_face_above_the_words_and_back() -> Result<()> {
+    let fixture = Fixture::new()?;
+    fs::write(
+        fixture.root.path().join("scripts/talk.luau"),
+        r#"return {
+            on_update = function(self)
+                local talks = Input.action_pressed("jump")
+                if talks ~= self.state.talks then
+                    self.state.talks = talks
+                    self.props.camera:send("talk", if talks
+                        then { speaker = self.entity, room = 0.4 } else false)
+                end
+            end,
+        }"#,
+    )?;
+    fs::write(
+        fixture.root.path().join("scripts/talk.props.ron"),
+        r#"{ "camera": Entity(None) }"#,
+    )?;
+    let mut scene = Scene::new();
+    let target_id = Uuid::from_u128(1);
+    scene.spawn_with_uuid(target_id)?;
+    let camera = Fixture::camera(&mut scene, target_id)?;
+    let lens = CameraComponent::default();
+    scene.set_camera(camera, lens)?;
+    let speaker = scene.spawn()?;
+    let place = Vec3::new(0.0, 0.0, -2.0);
+    scene.set_transform(
+        speaker,
+        Transform {
+            position: place,
+            ..Default::default()
+        },
+    )?;
+    let mut script = ScriptComponent::new("scripts/talk.luau");
+    let link = ScriptPropValue::Entity(scene.uuid(camera));
+    script.props.insert("camera".into(), link);
+    scene.set_script(speaker, script)?;
+    let mut simulation = Simulation::new(scene);
+    let mut input = InputState::<Key>::default();
+    simulation.tick_with_input(STEP, &fixture.assets, &mut input)?;
+    let away = visible(simulation.scene(), camera)?;
+    let mut last = away;
+    let face = place + Vec3::Y * 0.7;
+    for talks in [true, false] {
+        if talks {
+            input.press(Key::Space);
+        } else {
+            input.release(Key::Space);
+        }
+        for _ in 0..180 {
+            simulation.tick_with_input(STEP, &fixture.assets, &mut input)?;
+            let now = visible(simulation.scene(), camera)?;
+            assert!(now.distance(last) < 0.8, "a jump from {last} to {now}");
+            last = now;
+        }
+        if !talks {
+            break;
+        }
+        // The words take the lower 60% of the screen, the face is over them.
+        let pose = simulation
+            .scene()
+            .component::<RenderGlobalTransform>(camera);
+        let from_camera = pose.context("camera")?.0.inverse().transform_point3(face);
+        let height = from_camera.y / -from_camera.z / (lens.vertical_fov * 0.5).tan();
+        assert!((height - 0.6).abs() < 0.02, "{height}");
+        assert!(
+            (from_camera.x / from_camera.z).abs() < 0.02,
+            "{from_camera}"
+        );
+        // From the side of the player, but not through the player.
+        let to_player = Vec3::Z.angle_between((last - face).with_y(0.0));
+        assert!((0.3..0.7).contains(&to_player), "{to_player}");
+    }
+    assert!(last.abs_diff_eq(away, 0.01), "{last} instead of {away}");
+    Ok(())
 }
 
 /// The target aims while the player holds "jump". It is at the origin, and the

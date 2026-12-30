@@ -18,6 +18,7 @@ mod simulation;
 mod terrain_content;
 #[cfg(test)]
 mod terrain_tests;
+mod topic_content;
 #[cfg(test)]
 mod village_tests;
 
@@ -34,3 +35,4 @@ pub use project_check::PROJECT_CHECKS;
 pub use scene_content::validate_scenes_and_scripts;
 pub use simulation::{FIXED_DT, Simulation, SimulationError, SimulationTimings};
 pub use terrain_content::validate_terrain_project;
+pub use topic_content::validate_topics_project;

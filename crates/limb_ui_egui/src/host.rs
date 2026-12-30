@@ -1,11 +1,14 @@
 use std::{cell::Cell, path::Path, sync::Arc};
 
 use egui::{
-    Align2, Area, Color32, Context, CornerRadius, Event, FontData, FontDefinitions, FontFamily,
-    Frame, FullOutput, Id, Margin, Modifiers, PointerButton, RawInput, Sense, TextEdit, Theme,
-    pos2, vec2,
+    Align2, Area, Color32, Context, CornerRadius, CursorIcon, Event, FontData, FontDefinitions,
+    FontFamily, FontId, Frame, FullOutput, Id, Margin, Modifiers, PointerButton, RawInput, Sense,
+    TextEdit, TextFormat, TextStyle, Theme, epaint::TextShape, pos2, text::LayoutJob, vec2,
 };
-use limb_ui::{Anchor, Panel, UiEvent, UiEvents, UiModel, UiTheme, Widget, WidgetId};
+use limb_ui::{
+    Anchor, Panel, PlacedText, TextLink, TextState, UiEvent, UiEvents, UiModel, UiTheme, Widget,
+    WidgetId,
+};
 
 use crate::{images::Images, input::apply_scale};
 
@@ -73,6 +76,7 @@ impl UiHost {
             style.visuals.extreme_bg_color = color(theme.field);
             style.visuals.text_edit_bg_color = Some(color(theme.field));
             style.visuals.selection.bg_fill = color(theme.accent);
+            style.visuals.hyperlink_color = color(theme.accent);
             let widgets = &mut style.visuals.widgets;
             for (widget, rgba) in [
                 (&mut widgets.inactive, theme.button),
@@ -186,8 +190,16 @@ impl UiHost {
         };
         let mut grids = Vec::new();
         let mut item_pointer = false;
+        let mut text_pointer = false;
         let output = self.context.run_ui(raw, |ui| {
             grids.clear();
+            let screen = ui.ctx().content_rect().size();
+            events.screen = Some([screen.x, screen.y]);
+            text_pointer = false;
+            // Panels lie above them.
+            for text in model.texts() {
+                text_pointer |= show_text(ui, &self.theme, text, accepts_input, &mut events);
+            }
             for panel in model.panels() {
                 show_panel(
                     ui.ctx(),
@@ -210,7 +222,10 @@ impl UiHost {
         // click elsewhere), but its input still must not leak into the game.
         let capture = UiCapture {
             pointer: accepts_input
-                && (item_pointer || pointer_before || self.context.egui_wants_pointer_input()),
+                && (item_pointer
+                    || text_pointer
+                    || pointer_before
+                    || self.context.egui_wants_pointer_input()),
             keyboard: accepts_input && (keyboard_before || self.context.text_edit_focused()),
         };
         UiOutput {
@@ -218,6 +233,20 @@ impl UiHost {
             events,
             capture,
         }
+    }
+}
+
+fn align(anchor: Anchor) -> Align2 {
+    match anchor {
+        Anchor::TopLeft => Align2::LEFT_TOP,
+        Anchor::Top => Align2::CENTER_TOP,
+        Anchor::TopRight => Align2::RIGHT_TOP,
+        Anchor::Left => Align2::LEFT_CENTER,
+        Anchor::Center => Align2::CENTER_CENTER,
+        Anchor::Right => Align2::RIGHT_CENTER,
+        Anchor::BottomLeft => Align2::LEFT_BOTTOM,
+        Anchor::Bottom => Align2::CENTER_BOTTOM,
+        Anchor::BottomRight => Align2::RIGHT_BOTTOM,
     }
 }
 
@@ -257,17 +286,9 @@ fn show_panel<'a>(
     events: &mut UiEvents,
     grids: &mut Vec<item_grid::Grid<'a>>,
 ) {
-    let (anchor, x, y) = match panel.anchor {
-        Anchor::TopLeft => (Align2::LEFT_TOP, 1.0, 1.0),
-        Anchor::Top => (Align2::CENTER_TOP, 0.0, 1.0),
-        Anchor::TopRight => (Align2::RIGHT_TOP, -1.0, 1.0),
-        Anchor::Left => (Align2::LEFT_CENTER, 1.0, 0.0),
-        Anchor::Center => (Align2::CENTER_CENTER, 0.0, 0.0),
-        Anchor::Right => (Align2::RIGHT_CENTER, -1.0, 0.0),
-        Anchor::BottomLeft => (Align2::LEFT_BOTTOM, 1.0, -1.0),
-        Anchor::Bottom => (Align2::CENTER_BOTTOM, 0.0, -1.0),
-        Anchor::BottomRight => (Align2::RIGHT_BOTTOM, -1.0, -1.0),
-    };
+    let anchor = align(panel.anchor);
+    // From the edges of the screen inwards.
+    let (x, y) = (-anchor.x().to_sign(), -anchor.y().to_sign());
     let screen = ctx.content_rect();
     let border = theme
         .padding
@@ -329,6 +350,85 @@ fn show_panel<'a>(
         });
 }
 
+/// Returns whether the pointer is over a text that can be clicked.
+fn show_text(
+    ui: &mut egui::Ui,
+    theme: &UiTheme,
+    text: &PlacedText,
+    accepts_input: bool,
+    events: &mut UiEvents,
+) -> bool {
+    let pivot = align(text.pivot);
+    let size = text.size.unwrap_or(theme.font_size).clamp(8.0, 200.0);
+    let opacity = text.opacity.clamp(0.0, 1.0);
+    let letters = color(text.color.unwrap_or(theme.text)).gamma_multiply(opacity);
+    let mut job = LayoutJob::simple(
+        text.text.clone(),
+        FontId::proportional(size),
+        letters,
+        text.width.unwrap_or(f32::INFINITY),
+    );
+    job.halign = pivot.x();
+    let galley = ui.painter().layout_job(job);
+    let origin = pos2(text.x, text.y) - pivot.pos_in_rect(&galley.rect).to_vec2();
+    let rect = galley.rect.translate(origin.to_vec2());
+    // Nothing is behind the letters but the world, bright or dark.
+    let edge = Color32::from_black_alpha(170).gamma_multiply(opacity);
+    let wide = (size / 16.0).max(1.0);
+    for (x, y) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0), (1.0, 1.5)] {
+        let shadow = TextShape::new(origin + vec2(x, y) * wide, galley.clone(), edge);
+        ui.painter().add(shadow.with_override_text_color(edge));
+    }
+    ui.painter().galley(origin, galley, letters);
+
+    let mut state = TextState {
+        hovered: false,
+        width: rect.width(),
+        height: rect.height(),
+    };
+    if text.clickable && accepts_input {
+        let id = Id::new((text.owner, "placed-text", &text.id));
+        let response = ui.interact(rect.expand(4.0), id, Sense::click());
+        state.hovered = response.hovered();
+        if response.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+            events.insert(text.widget_id(), UiEvent::Click);
+        }
+    }
+    events.measure(text.widget_id(), state);
+    state.hovered
+}
+
+/// Returns the ID of the link that was clicked.
+fn linked_text(ui: &mut egui::Ui, text: &str, links: &[TextLink], active: bool) -> Option<String> {
+    let mut job = LayoutJob::default();
+    job.wrap.max_width = ui.available_width();
+    let font = TextStyle::Body.resolve(ui.style());
+    let plain = TextFormat::simple(font.clone(), ui.visuals().text_color());
+    let marked = TextFormat::simple(font, ui.visuals().hyperlink_color);
+    let mut at = 0;
+    for link in links {
+        job.append(&text[at..link.range.start], 0.0, plain.clone());
+        job.append(&text[link.range.clone()], 0.0, marked.clone());
+        at = link.range.end;
+    }
+    job.append(&text[at..], 0.0, plain);
+    let label = egui::Label::new(job)
+        .selectable(false)
+        .sense(Sense::click());
+    let (origin, galley, response) = label.layout_in_ui(ui);
+    let letters = ui.visuals().text_color();
+    ui.painter().galley(origin, galley.clone(), letters);
+    let pos = response.hover_pos().filter(|_| active)? - origin;
+    // The end of a line is empty, but its last letter is the closest one.
+    let mut rows = galley.rows.iter();
+    rows.find(|row| row.rect().contains(pos.to_pos2()))?;
+    let letter = galley.cursor_from_pos(pos).index;
+    let byte = text.char_indices().nth(letter.into())?.0;
+    let link = links.iter().find(|link| link.range.contains(&byte))?;
+    let response = response.on_hover_cursor(CursorIcon::PointingHand);
+    response.clicked().then(|| link.id.clone())
+}
+
 fn show_widget<'a>(
     ui: &mut egui::Ui,
     images: &mut Images,
@@ -341,6 +441,11 @@ fn show_widget<'a>(
     match widget {
         Widget::Text(text) => {
             ui.label(text);
+        }
+        Widget::LinkedText { id, text, links } => {
+            if let Some(link) = linked_text(ui, text, links, interactive) {
+                return Some((panel.widget_id(id), UiEvent::Text(link)));
+            }
         }
         Widget::Button { id, label } => {
             // Full-width rows: menus and dialogue choices line up.

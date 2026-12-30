@@ -2,6 +2,7 @@
 local combat = require("scripts/combat")
 local bow = require("scripts/bow")
 local magic = require("scripts/magic")
+local answer_arc = require("scripts/std/answer_arc")
 
 local function health()
     return Game.state.player_health or combat.player_health
@@ -77,11 +78,13 @@ local function hud(ui)
         if Game.state.mana_short then "village-mana-short" else "village-mana",
         { mana = math.floor(magic.mana()) }
     ))
-    counters:text(Loc.t("village-magic-hud", { fire = key("fire"), heal = key("heal") }))
-    weapon(ui, counters)
+    -- A swimmer has no free hands for a spell or a weapon.
     local player = Scene.find_by_name("Player")
     if player and player:is_swimming() then
         counters:text(Loc.t("village-swim-hint", { jump = key("jump"), dive = key("dive") }))
+    else
+        counters:text(Loc.t("village-magic-hud", { fire = key("fire"), heal = key("heal") }))
+        weapon(ui, counters)
     end
     counters:text(Loc.t("village-reputation", { reputation = State.get("village.reputation") }))
     local unread = Journal.unread()
@@ -212,8 +215,11 @@ local function fade_save_notice(self, dt)
     end
 end
 
+local menu_width = 400
+local keys_width = 340
+
 local function menu(self, ui)
-    local panel = ui:panel("pause", "center", 400)
+    local panel = ui:panel("pause", "center", menu_width)
     panel:text(Loc.t("village-paused"))
     if button(panel, "continue", Loc.t("village-continue")) then
         set_paused(false)
@@ -253,8 +259,12 @@ local function menu(self, ui)
     sound_settings(panel)
     mouse_settings(panel)
 
-    bindings(panel)
-    if button(panel, "reset", Loc.t("village-reset")) then
+    -- Beside the menu, if there is room: together they are higher than a small
+    -- window.
+    local beside = (ui:size() - menu_width) / 2 >= keys_width + 40
+    local keys = if beside then ui:panel("keys", "right", keys_width) else panel
+    bindings(keys)
+    if button(keys, "reset", Loc.t("village-reset")) then
         Settings.reset()
     end
     if button(panel, "quit", Loc.t("village-quit")) then
@@ -262,31 +272,77 @@ local function menu(self, ui)
     end
 end
 
-local function conversation(ui, current)
-    -- Separate anchors keep the conversation and the journal usable together.
-    -- Responses arrive one presentation frame later. A different Say must
-    -- never consume the preceding Say's Next or shared choice ID.
-    local panel = ui:panel("dialogue:" .. current.node, "left", 365)
-    local args = current.args or {}
-    if args.speaker_name ~= nil then
-        panel:text(Loc.t(args.speaker_name))
+-- The camera shows the face of the speaker above the words: `room` is the part
+-- of the screen that they leave.
+local function face(self, current, room)
+    local speaker = current and current.speaker
+    local before = self.faced
+    if before and before.speaker == speaker and math.abs(before.room - (room or 0)) < 0.02 then
+        return
+    elseif before == nil and speaker == nil then
+        return
     end
+    local camera = Scene.find_by_name("Chase camera")
+    if camera then
+        self.faced = speaker and { speaker = speaker, room = room }
+        camera:send("talk", self.faced or false)
+    end
+end
+
+-- Of the journal, which can be open beside a talk.
+local journal_width = 320
+
+-- A talk from a graph.
+local function answers(self, ui, current)
+    local name = current.args and current.args.speaker_name
+    return answer_arc.show(self, ui, current, {
+        dt = self.dt,
+        key = key,
+        name = name and Loc.t(name),
+        next = Loc.t("village-dialogue-next"),
+        back = Loc.t("village-talk-back"),
+        start = Loc.t("village-talk-start"),
+        finish = Loc.t("village-talk-end"),
+        right = if self.state.journal_open then journal_width + 40 else 0,
+    })
+end
+
+-- A talk about topics: they are links in the text and rows of a list.
+local function topics(ui, current)
+    -- An answer of one line must never be taken for that of another.
+    local panel = ui:panel("topics:" .. current.node, "bottom", 620)
+    local list = ui:panel("topic-list", "bottom-left", 220)
+    panel:text(current.args.speaker)
     if current.text ~= nil then
-        panel:text(Loc.t(current.text, args))
+        local asked = panel:linked_text("line", Loc.t(current.text, current.args), current.links)
+        if asked then
+            Dialogue.ask(asked)
+        end
     end
     for _, choice in ipairs(current.choices) do
         if button(panel, "choice-" .. choice.id, Loc.t(choice.text, choice.args)) then
             Dialogue.choose(choice.id)
-            return
         end
     end
     if current.can_continue and button(panel, "next", Loc.t("village-dialogue-next")) then
         Dialogue.continue()
-        return
     end
-    if button(panel, "save_dialogue", Loc.t("village-save")) then
-        Game.save("quick", Loc.t("village-quick-label"))
+
+    list:text(Loc.t("village-talk-topics"))
+    for _, topic in ipairs(current.topics) do
+        if button(list, "topic-" .. topic.id, Loc.t(topic.text)) then
+            Dialogue.ask(topic.id)
+        end
     end
+    local leave = Loc.t("village-talk-leave", { key = key("talk_end") })
+    if button(list, "leave", leave) or Input.action_just_pressed("talk_end") then
+        Dialogue.finish()
+    end
+    return 0.5
+end
+
+local function conversation(self, ui, current)
+    face(self, current, if current.topics then topics(ui, current) else answers(self, ui, current))
 end
 
 local journal_max_bytes = 64 * 1024
@@ -328,7 +384,7 @@ local function journal_entries(self, panel, group)
 end
 
 local function journal_panel(self, ui)
-    local panel = ui:panel("journal", "right", 320)
+    local panel = ui:panel("journal", "right", journal_width)
     panel:text(Loc.t("village-journal-title"))
     local unread = Journal.unread()
     if unread > 0 then
@@ -471,6 +527,7 @@ return {
     on_start = music,
     on_scene_enter = music,
     on_update = function(self, dt)
+        self.dt = dt
         if Game.state.cue ~= nil then
             self.state.cue_remaining = (self.state.cue_remaining or 4) - dt
             if self.state.cue_remaining <= 0 then
@@ -511,6 +568,10 @@ return {
             set_paused(true)
         end
         local current = Dialogue.current()
+        if current == nil then
+            answer_arc.show(self, ui, nil)
+            face(self, nil)
+        end
         if Game.is_paused() then
             if Settings.rebinding() == nil and Input.action_just_pressed("menu") then
                 set_paused(false)
@@ -567,7 +628,7 @@ return {
         if current ~= nil or self.state.journal_open then
             set_menu(true)
             if current ~= nil then
-                conversation(ui, current)
+                conversation(self, ui, current)
                 local unread = Journal.unread()
                 if not self.state.journal_open and unread > 0 then
                     ui:panel("journal-badge", "top-left", 200):text(Loc.t("village-journal-hud-unread", {

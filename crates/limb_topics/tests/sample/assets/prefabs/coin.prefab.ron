@@ -1,0 +1,21 @@
+(
+    version: 1,
+    entities: [
+        (
+            uuid: "00000000-0000-0000-0000-000000000001",
+            parent: None,
+            components: {
+                "Tag": "Coin",
+                "MeshComponent": {
+                    "mesh": "builtin://cube",
+                    "material": "builtin://default_material",
+                },
+                "Transform": {
+                    "position": [0.0, 0.0, 0.0],
+                    "rotation": [0.0, 0.0, 0.0, 1.0],
+                    "scale": [0.1, 0.02, 0.1],
+                },
+            },
+        ),
+    ],
+)

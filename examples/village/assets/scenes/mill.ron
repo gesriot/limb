@@ -1997,6 +1997,10 @@
                             "kind": "Number",
                             "value": 3.1,
                         },
+                        "face": {
+                            "kind": "Number",
+                            "value": 0.9,
+                        },
                         "target": {
                             "kind": "Entity",
                             "value": Some("00000000-0000-0000-0000-00000000913a"),

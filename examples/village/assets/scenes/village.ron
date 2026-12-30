@@ -6308,6 +6308,10 @@
                 "ScriptComponent": {
                     "path": "scripts/resident.luau",
                     "props": {
+                        "dialogue": {
+                            "kind": "Asset",
+                            "value": "topics/alderbrook.topics.ron",
+                        },
                         "name": {
                             "kind": "String",
                             "value": "village-rowan",
@@ -6505,6 +6509,10 @@
                 "ScriptComponent": {
                     "path": "scripts/std/third_person_camera.luau",
                     "props": {
+                        "face": {
+                            "kind": "Number",
+                            "value": 0.9,
+                        },
                         "target": {
                             "kind": "Entity",
                             "value": Some("00000000-0000-0000-0000-0000000081cc"),

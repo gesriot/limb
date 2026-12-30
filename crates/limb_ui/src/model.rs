@@ -1,4 +1,4 @@
-use std::{collections::HashMap, str::FromStr};
+use std::{collections::HashMap, ops::Range, str::FromStr};
 
 use limb_assets::AssetPath;
 use uuid::Uuid;
@@ -59,6 +59,8 @@ pub enum UiError {
     EmptyItemStack,
     #[error("equipment slot IDs must be unique and each equipped item occupies one cell")]
     InvalidEquipmentSlots,
+    #[error("text links must follow each other and hold whole letters of the text")]
+    TextLinks,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -113,9 +115,22 @@ pub struct ItemTransfer {
     pub equipment_target: Option<String>,
 }
 
+/// A part of a text that answers to a click.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TextLink {
+    pub id: String,
+    /// Bytes of the text.
+    pub range: Range<usize>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Widget {
     Text(String),
+    LinkedText {
+        id: String,
+        text: String,
+        links: Vec<TextLink>,
+    },
     Button {
         id: String,
         label: String,
@@ -168,7 +183,8 @@ pub enum Widget {
 impl Widget {
     pub fn id(&self) -> Option<&str> {
         match self {
-            Self::Button { id, .. }
+            Self::LinkedText { id, .. }
+            | Self::Button { id, .. }
             | Self::Input { id, .. }
             | Self::TextArea { id, .. }
             | Self::Slider { id, .. }
@@ -180,6 +196,15 @@ impl Widget {
 
     fn validate(&self) -> Result<(), UiError> {
         match self {
+            Self::LinkedText { text, links, .. } => {
+                let mut from = 0;
+                for TextLink { range, .. } in links {
+                    if range.start < from || range.is_empty() || text.get(range.clone()).is_none() {
+                        return Err(UiError::TextLinks);
+                    }
+                    from = range.end;
+                }
+            }
             Self::Image { width, height, .. } => {
                 check_size(*width, "image width")?;
                 check_size(*height, "image height")?;
@@ -310,9 +335,52 @@ impl Panel {
     }
 }
 
+/// A text at a point of the screen, with no panel around it. Positions and
+/// sizes are logical points, from the top left corner.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlacedText {
+    pub owner: Uuid,
+    pub id: String,
+    pub text: String,
+    pub x: f32,
+    pub y: f32,
+    /// The point of the text that stands there. Lines are aligned by it too.
+    pub pivot: Anchor,
+    /// Longer lines are broken.
+    pub width: Option<f32>,
+    /// The height of letters in place of the one of the theme.
+    pub size: Option<f32>,
+    pub color: Option<[u8; 4]>,
+    pub opacity: f32,
+    pub clickable: bool,
+}
+
+impl PlacedText {
+    /// Texts share no names with the widgets of panels: a panel has a name.
+    pub fn widget_id(&self) -> WidgetId {
+        WidgetId {
+            owner: self.owner,
+            panel: String::new(),
+            widget: self.id.clone(),
+        }
+    }
+
+    fn validate(&self) -> Result<(), UiError> {
+        check_id(&self.id)?;
+        check_number(self.x, "text position")?;
+        check_number(self.y, "text position")?;
+        check_number(self.opacity, "text opacity")?;
+        for (size, purpose) in [(self.width, "text width"), (self.size, "text size")] {
+            size.map_or(Ok(()), |size| check_size(size, purpose))?;
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct UiModel {
     panels: Vec<Panel>,
+    texts: Vec<PlacedText>,
 }
 
 impl UiModel {
@@ -337,12 +405,27 @@ impl UiModel {
         self.panels.get_mut(index)
     }
 
-    pub fn truncate(&mut self, panels: usize) {
+    pub fn texts(&self) -> &[PlacedText] {
+        &self.texts
+    }
+
+    pub fn add_text(&mut self, text: PlacedText) -> Result<(), UiError> {
+        text.validate()?;
+        let same = |it: &PlacedText| it.owner == text.owner && it.id == text.id;
+        if self.texts.iter().any(same) {
+            return Err(UiError::DuplicateId(text.id));
+        }
+        self.texts.push(text);
+        Ok(())
+    }
+
+    pub fn truncate(&mut self, panels: usize, texts: usize) {
         self.panels.truncate(panels);
+        self.texts.truncate(texts);
     }
 
     pub fn is_empty(&self) -> bool {
-        self.panels.is_empty()
+        self.panels.is_empty() && self.texts.is_empty()
     }
 }
 
@@ -357,9 +440,20 @@ pub enum UiEvent {
     ItemTransfer(Box<ItemTransfer>),
 }
 
+/// How a placed text came out in the previous picture.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TextState {
+    pub hovered: bool,
+    pub width: f32,
+    pub height: f32,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct UiEvents {
     widgets: HashMap<WidgetId, UiEvent>,
+    texts: HashMap<WidgetId, TextState>,
+    /// The size of the picture in logical points. None before the first one.
+    pub screen: Option<[f32; 2]>,
 }
 
 impl UiEvents {
@@ -373,6 +467,21 @@ impl UiEvents {
 
     pub fn is_empty(&self) -> bool {
         self.widgets.is_empty()
+    }
+
+    pub fn measure(&mut self, id: WidgetId, state: TextState) {
+        self.texts.insert(id, state);
+    }
+
+    pub fn text(&self, id: &WidgetId) -> TextState {
+        self.texts.get(id).copied().unwrap_or_default()
+    }
+
+    /// What was clicked is told once. How the picture looks stays true until
+    /// the next one.
+    pub fn delivered(mut self) -> Self {
+        self.widgets.clear();
+        self
     }
 }
 
@@ -435,6 +544,76 @@ mod tests {
         assert_eq!(model.add(main), Err(UiError::DuplicateId("main".into())));
         model.add(second)?;
         assert_eq!(model.panels().len(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn links_hold_whole_letters_in_order() -> Result<(), UiError> {
+        let mut panel = Panel::new(Uuid::nil(), "talk".into(), Anchor::Bottom, None, false)?;
+        let text = |id: &str, ranges: &[(usize, usize)]| Widget::LinkedText {
+            id: id.into(),
+            text: "Маяк и порт".into(),
+            links: ranges
+                .iter()
+                .map(|&(start, end)| TextLink {
+                    id: "lighthouse".into(),
+                    range: start..end,
+                })
+                .collect(),
+        };
+        panel.add(text("said", &[(0, 8), (12, 20)]))?;
+        for wrong in [
+            &[(0, 3)][..],
+            &[(0, 99)],
+            &[(4, 4)],
+            &[(12, 20), (0, 8)],
+            &[(0, 8), (6, 10)],
+        ] {
+            assert_eq!(panel.add(text("wrong", wrong)), Err(UiError::TextLinks));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn placed_texts_are_checked_and_measured_apart_from_clicks() -> Result<(), UiError> {
+        let mut model = UiModel::default();
+        let text = PlacedText {
+            owner: Uuid::from_u128(5),
+            id: "answer".into(),
+            text: "Yes".into(),
+            x: 10.0,
+            y: 20.0,
+            pivot: Anchor::Center,
+            width: Some(200.0),
+            size: None,
+            color: None,
+            opacity: 1.0,
+            clickable: true,
+        };
+        model.add_text(text.clone())?;
+        let id = text.widget_id();
+        let mut events = UiEvents::default();
+        events.insert(id.clone(), UiEvent::Click);
+        let state = TextState {
+            hovered: true,
+            width: 40.0,
+            height: 16.0,
+        };
+        events.measure(id.clone(), state);
+        let mut later = events.clone().delivered();
+        assert_eq!(later.take(&id), None);
+        assert_eq!(later.text(&id), state);
+        let taken = model.add_text(text.clone());
+        assert_eq!(taken, Err(UiError::DuplicateId("answer".into())));
+        let nowhere = PlacedText {
+            id: "other".into(),
+            x: f32::NAN,
+            ..text
+        };
+        let nowhere = model.add_text(nowhere);
+        assert_eq!(nowhere, Err(UiError::Number("text position")));
+        model.truncate(0, 0);
+        assert!(model.is_empty());
         Ok(())
     }
 

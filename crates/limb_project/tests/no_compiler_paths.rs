@@ -13,6 +13,11 @@ const UNIT_TEST_ALLOWLIST: &[(&str, usize)] = &[
     ("crates/limb_game/src/save_demo_tests.rs", 6),
     ("crates/limb_game/src/script_tests.rs", 1),
     ("crates/limb_game/src/simulation.rs", 1),
+    (
+        "crates/limb_game/src/simulation/project_play/topics_tests.rs",
+        1,
+    ),
+    ("crates/limb_game/src/topic_content.rs", 1),
     ("crates/limb_game/src/village_tests.rs", 1),
     ("crates/limb_localization/src/catalog/tests.rs", 1),
     ("crates/limb_project/src/settings.rs", 1),

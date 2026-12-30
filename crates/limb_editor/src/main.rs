@@ -39,6 +39,7 @@ mod test_models;
 #[cfg(test)]
 mod test_window;
 mod toolbar;
+mod topics;
 #[cfg(test)]
 mod typing;
 mod undo;

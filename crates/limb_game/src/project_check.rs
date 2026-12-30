@@ -4,16 +4,17 @@ use limb_project::Project;
 use crate::{
     ProjectProblem, dialogue_content::issue, validate_clip_markers, validate_dialogue_project,
     validate_item_project, validate_navigation_project, validate_scenes_and_scripts,
-    validate_terrain_project,
+    validate_terrain_project, validate_topics_project,
 };
 
 type Check = fn(&Project) -> Vec<ProjectProblem>;
 
 /// The parts of `limb_runtime --check`, each with its name in messages. An
 /// export runs the same ones and can stop or show progress between them.
-pub const PROJECT_CHECKS: [(&str, Check); 7] = [
+pub const PROJECT_CHECKS: [(&str, Check); 8] = [
     ("UI", validate_ui),
     ("dialogue", validate_dialogue_project),
+    ("topic", validate_topics_project),
     ("navigation", validate_navigation_project),
     ("terrain", validate_terrain_project),
     ("clip marker", validate_clip_markers),

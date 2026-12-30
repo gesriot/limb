@@ -142,6 +142,15 @@ fn show_dialogue(ui: &mut Ui, simulation: &Simulation) {
         ui.weak("No conversation.");
     }
 
+    let known = simulation.known_topics();
+    if !known.is_empty() {
+        ui.label("Topics the player has heard of");
+        for (file, topics) in known {
+            let topics: Vec<_> = topics.iter().map(String::as_str).collect();
+            ui.monospace(format!("{file}: {}", topics.join(", ")));
+        }
+    }
+
     ui.label("Speaker memory");
     let memories = simulation.dialogue_memories();
     if memories.is_empty() {

@@ -17,8 +17,9 @@ use crate::dialogue_content::{
 };
 
 /// Documents with a suffix of their own, checked by the other validators.
-const OTHER_DOCUMENTS: [&str; 8] = [
+const OTHER_DOCUMENTS: [&str; 9] = [
     ".dialogue.ron",
+    ".topics.ron",
     ".bp.ron",
     ".props.ron",
     ".terrain.ron",

@@ -22,6 +22,13 @@
             "inventory": [Key("I")],
             "advance_hour": [Key("BracketRight")],
             "compare_look": [Key("F6")],
+            // In a talk, when nobody walks or fights.
+            "answer_left": [Key("Q")],
+            "answer_middle": [Key("W")],
+            "answer_right": [Key("E")],
+            "talk_back": [Key("A")],
+            "talk_start": [Key("D")],
+            "talk_end": [Key("C")],
         },
         axes: {
             "move_x": Keys(negative: "A", positive: "D"),
@@ -29,6 +36,7 @@
             "look_x": MouseDelta(axis: X, sensitivity: 0.002),
             "look_y": MouseDelta(axis: Y, sensitivity: 0.002),
             "zoom": MouseWheel(sensitivity: 0.5),
+            "answer_scroll": MouseWheel(sensitivity: 1.0),
         },
     ),
 )

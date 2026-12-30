@@ -525,11 +525,12 @@ impl ScriptRuntime {
             .take()
             .expect("the script phase inserted its context before dispatch");
         if matches!(phase, ScriptPhase::Ui) {
-            context.presentation.model = self
+            let mut frame = self
                 .lua
                 .remove_app_data::<crate::ui::UiFrame>()
-                .expect("UI phases install a frame")
-                .finish();
+                .expect("UI phases install a frame");
+            context.presentation.events = frame.delivered();
+            context.presentation.model = frame.finish();
         }
         context
     }
@@ -789,7 +790,10 @@ impl ScriptRuntime {
         use crate::api::with_context;
 
         let travel = with_context(&self.lua, |ctx| {
-            Ok(ctx.dialogue.prepare(&mut ctx.game, &ctx.scene))
+            let localization = ctx.presentation.localization.as_ref();
+            Ok(ctx
+                .dialogue
+                .prepare(&mut ctx.game, &ctx.scene, localization))
         })
         .expect("dialogue dispatch owns the phase context");
         if let Some(mut travel) = travel {

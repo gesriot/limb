@@ -1044,6 +1044,9 @@ mod water;
 #[path = "dialogue_tests.rs"]
 mod dialogue;
 
+#[path = "topics_tests.rs"]
+mod topics;
+
 #[path = "../../../../limb_assets/tests/support/skinned_arm.rs"]
 mod skinned_arm;
 

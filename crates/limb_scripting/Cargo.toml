@@ -11,6 +11,7 @@ test-clock = []
 [dependencies]
 limb_localization.workspace = true
 limb_project.workspace = true
+limb_topics.workspace = true
 limb_ui.workspace = true
 limb_assets.workspace = true
 limb_core.workspace = true

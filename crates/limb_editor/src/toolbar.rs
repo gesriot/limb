@@ -816,6 +816,7 @@ fn validate_address(address: &AssetPath) -> Result<PathBuf> {
     let lowercase = path.to_string_lossy().to_ascii_lowercase();
     ensure!(
         !lowercase.ends_with(".dialogue.ron")
+            && !lowercase.ends_with(".topics.ron")
             && !lowercase.ends_with(".bp.ron")
             && !lowercase.ends_with(".props.ron")
             && !lowercase.ends_with(".terrain.ron")

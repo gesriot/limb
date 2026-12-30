@@ -1,0 +1,391 @@
+(
+    version: 1,
+    args: {
+        "speaker": "speaker.name",
+    },
+    speakers: {
+        "group": [
+            "keepers",
+        ],
+    },
+    quests: {
+        "lighthouse": [
+            "topics-saltmere-journal-1",
+            "topics-saltmere-journal-2",
+            "topics-saltmere-journal-3",
+        ],
+    },
+    topics: {
+        "greeting": (
+            kind: Greeting,
+            answers: [
+                (
+                    id: "wanted",
+                    conditions: [
+                        "speaker.group == \"watch\"",
+                        "fact(\"player.wanted\")",
+                    ],
+                    then: End,
+                ),
+                (
+                    id: "late",
+                    conditions: [
+                        "speaker.home == \"saltmere\"",
+                        "fact(\"time.hour\") >= 22",
+                    ],
+                    then: End,
+                ),
+                (
+                    id: "mira_first",
+                    conditions: [
+                        "speaker.name == \"saltmere-mira\"",
+                        "not mem.met",
+                    ],
+                    effects: [
+                        "mem.met = true",
+                    ],
+                ),
+                (
+                    id: "mira",
+                    conditions: [
+                        "speaker.name == \"saltmere-mira\"",
+                    ],
+                ),
+                (
+                    id: "agna_hello",
+                    conditions: [
+                        "speaker.role == \"smuggler\"",
+                    ],
+                ),
+                (
+                    id: "member_hello",
+                    conditions: [
+                        "speaker.group == \"watch\"",
+                        "fact(\"watch.member\")",
+                    ],
+                    opens: [
+                        "news",
+                    ],
+                ),
+                (
+                    id: "guard_hello",
+                    conditions: [
+                        "speaker.group == \"watch\"",
+                    ],
+                    opens: [
+                        "news",
+                    ],
+                ),
+                (
+                    id: "anybody",
+                    opens: [
+                        "news",
+                    ],
+                ),
+            ],
+        ),
+        "harbor_master": (
+            forms: {
+                "ru": [
+                    "смотрителя порта",
+                    "смотрителю порта",
+                    "смотрителем порта",
+                ],
+            },
+            answers: [
+                (
+                    id: "himself",
+                    conditions: [
+                        "speaker.role == \"harbor_master\"",
+                    ],
+                ),
+                (
+                    id: "about_bram",
+                    conditions: [
+                        "speaker.home == \"saltmere\"",
+                    ],
+                ),
+            ],
+        ),
+        "lens": (
+            forms: {
+                "ru": [
+                    "линзы",
+                    "линзу",
+                    "линзе",
+                    "линзой",
+                ],
+            },
+            answers: [
+                (
+                    id: "back",
+                    conditions: [
+                        "speaker.role == \"harbor_master\"",
+                        "item(\"lens\") >= 1",
+                        "fact(\"lighthouse.stage\") < 100",
+                    ],
+                    effects: [
+                        "take_item(\"lens\", 1)",
+                        "give_item(\"coin\", 80)",
+                        "fact(\"lighthouse.stage\") = 100",
+                        "journal(\"lighthouse\", \"topics-saltmere-journal-3\")",
+                        "journal_status(\"lighthouse\", \"done\")",
+                        "mem.trust += 20",
+                    ],
+                ),
+                (
+                    id: "offer",
+                    conditions: [
+                        "speaker.role == \"smuggler\"",
+                        "fact(\"lighthouse.stage\") >= 10",
+                        "fact(\"lighthouse.stage\") < 50",
+                    ],
+                    choices: [
+                        (
+                            id: "buy",
+                            to: [
+                                Answer("sold"),
+                                Answer("too_few"),
+                            ],
+                        ),
+                        (
+                            id: "refuse",
+                            to: [
+                                Answer("refused"),
+                            ],
+                        ),
+                    ],
+                ),
+                (
+                    id: "sold",
+                    reply: true,
+                    conditions: [
+                        "speaker.role == \"smuggler\"",
+                        "item(\"coin\") >= 30",
+                    ],
+                    effects: [
+                        "take_item(\"coin\", 30)",
+                        "give_item(\"lens\", 1)",
+                        "fact(\"lighthouse.stage\") = 50",
+                        "journal(\"lighthouse\", \"topics-saltmere-journal-2\")",
+                    ],
+                    then: End,
+                ),
+                (
+                    id: "too_few",
+                    reply: true,
+                    conditions: [
+                        "speaker.role == \"smuggler\"",
+                    ],
+                    choices: [
+                        (
+                            id: "again",
+                            to: [
+                                Topic("lens"),
+                            ],
+                        ),
+                    ],
+                ),
+                (
+                    id: "refused",
+                    reply: true,
+                    conditions: [
+                        "speaker.role == \"smuggler\"",
+                    ],
+                    effects: [
+                        "mem.trust -= 10",
+                    ],
+                    then: End,
+                ),
+                (
+                    id: "agna_lens",
+                    conditions: [
+                        "speaker.role == \"smuggler\"",
+                    ],
+                ),
+                (
+                    id: "guard_lens",
+                    conditions: [
+                        "speaker.group == \"watch\"",
+                    ],
+                ),
+            ],
+        ),
+        "lighthouse": (
+            forms: {
+                "en": [
+                    "lighthouse",
+                ],
+                "ru": [
+                    "старого маяка",
+                    "старому маяку",
+                    "старым маяком",
+                    "маяк",
+                    "маяка",
+                ],
+            },
+            answers: [
+                (
+                    id: "burns",
+                    conditions: [
+                        "speaker.group == \"watch\" or speaker.group == \"keepers\"",
+                        "fact(\"lighthouse.stage\") >= 100",
+                    ],
+                ),
+                (
+                    id: "task",
+                    conditions: [
+                        "speaker.role == \"harbor_master\"",
+                        "mem.trust >= 40",
+                    ],
+                    effects: [
+                        "fact(\"lighthouse.stage\") = 10",
+                        "journal(\"lighthouse\", \"topics-saltmere-journal-1\")",
+                    ],
+                ),
+                (
+                    id: "seen",
+                    conditions: [
+                        "speaker.home == \"saltmere\"",
+                    ],
+                ),
+                (
+                    id: "agna_lighthouse",
+                    conditions: [
+                        "speaker.role == \"smuggler\"",
+                    ],
+                ),
+            ],
+        ),
+        "news": (
+            forms: {
+                "ru": [
+                    "новостей",
+                    "новостях",
+                    "новость",
+                ],
+            },
+            answers: [
+                (
+                    id: "light_again",
+                    conditions: [
+                        "speaker.home == \"saltmere\"",
+                        "fact(\"lighthouse.stage\") >= 100",
+                    ],
+                ),
+                (
+                    id: "dark",
+                    conditions: [
+                        "speaker.role != \"harbor_master\"",
+                        "speaker.home == \"saltmere\"",
+                    ],
+                ),
+                (
+                    id: "cave",
+                    conditions: [
+                        "speaker.role == \"smuggler\"",
+                    ],
+                ),
+            ],
+        ),
+        "notices_player": (
+            kind: Call,
+            answers: [
+                (
+                    id: "guard_notices",
+                    conditions: [
+                        "speaker.group == \"watch\"",
+                    ],
+                ),
+                (
+                    id: "child_notices",
+                    conditions: [
+                        "speaker.role == \"child\"",
+                    ],
+                ),
+            ],
+        ),
+        "refuse_trade": (
+            kind: Call,
+            answers: [
+                (
+                    id: "dislike",
+                    conditions: [
+                        "mem.trust < 30",
+                    ],
+                ),
+            ],
+        ),
+        "watch": (
+            forms: {
+                "ru": [
+                    "стражи",
+                    "страже",
+                    "стражу",
+                    "стражей",
+                ],
+            },
+            answers: [
+                (
+                    id: "member_already",
+                    conditions: [
+                        "speaker.group == \"watch\"",
+                        "fact(\"watch.member\")",
+                    ],
+                ),
+                (
+                    id: "joins",
+                    reply: true,
+                    conditions: [
+                        "speaker.role == \"harbor_master\"",
+                    ],
+                    effects: [
+                        "fact(\"watch.member\") = true",
+                        "mem.trust += 5",
+                        "event(\"watch_joined\")",
+                    ],
+                ),
+                (
+                    id: "waits",
+                    reply: true,
+                    conditions: [
+                        "speaker.role == \"harbor_master\"",
+                    ],
+                ),
+                (
+                    id: "invites",
+                    conditions: [
+                        "speaker.role == \"harbor_master\"",
+                        "fact(\"lighthouse.stage\") >= 100",
+                    ],
+                    choices: [
+                        (
+                            id: "join",
+                            to: [
+                                Answer("joins"),
+                            ],
+                        ),
+                        (
+                            id: "later",
+                            to: [
+                                Answer("waits"),
+                            ],
+                        ),
+                    ],
+                ),
+                (
+                    id: "about_watch",
+                    conditions: [
+                        "speaker.group == \"watch\"",
+                    ],
+                ),
+                (
+                    id: "agna_watch",
+                    conditions: [
+                        "speaker.role == \"smuggler\"",
+                    ],
+                ),
+            ],
+        ),
+    },
+)

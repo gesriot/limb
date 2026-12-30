@@ -1,0 +1,6 @@
+{
+    "name": String(""),
+    "role": String(""),
+    "group": String(""),
+    "home": String(""),
+}

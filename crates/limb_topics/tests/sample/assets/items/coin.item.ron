@@ -1,0 +1,7 @@
+(
+    name: "saltmere-coin",
+    description: "saltmere-coin-description",
+    icon: "items/coin.png",
+    world: "prefabs/coin.prefab.ron",
+    stack: 100,
+)

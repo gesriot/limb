@@ -18,6 +18,7 @@ glam.workspace = true
 limb_scene.workspace = true
 limb_physics.workspace = true
 limb_scripting.workspace = true
+limb_topics.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 

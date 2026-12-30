@@ -52,12 +52,14 @@ impl Layout {
     }
 
     fn parse(bytes: &[u8]) -> Result<Self> {
-        let layout: Self = ron::de::from_bytes(bytes)?;
+        let mut layout: Self = ron::de::from_bytes(bytes)?;
         ensure!(
             layout.version == VERSION,
             "unknown version {}",
             layout.version
         );
+        // The layout of a version that had no topics yet.
+        layout.panels.add_beside(Tab::Dialogue, Tab::Topics);
         layout.panels.check()?;
         Ok(layout)
     }
@@ -101,7 +103,13 @@ impl Default for Panels {
                 second,
             })
         };
-        let documents = tabs(&[Tab::Viewport, Tab::Dialogue, Tab::Blueprint, Tab::Item]);
+        let documents = tabs(&[
+            Tab::Viewport,
+            Tab::Dialogue,
+            Tab::Topics,
+            Tab::Blueprint,
+            Tab::Item,
+        ]);
         let scene = row(0.72, documents, tabs(&[Tab::Inspector]));
         Self::Split {
             side_by_side: false,
@@ -182,6 +190,31 @@ impl Panels {
         match self {
             Self::Tabs { tabs, .. } => tabs,
             Self::Split { first, .. } => first.first_tabs(),
+        }
+    }
+
+    /// Put a tab that is not there after another one.
+    fn add_beside(&mut self, beside: Tab, tab: Tab) {
+        let mut all = Vec::new();
+        if self.collect(&mut all).is_ok() && !all.contains(&tab) {
+            self.insert_after(beside, tab);
+        }
+    }
+
+    fn insert_after(&mut self, beside: Tab, tab: Tab) {
+        match self {
+            Self::Tabs { tabs, active } => {
+                if let Some(at) = tabs.iter().position(|it| *it == beside) {
+                    tabs.insert(at + 1, tab);
+                    if *active > at {
+                        *active += 1;
+                    }
+                }
+            }
+            Self::Split { first, second, .. } => {
+                first.insert_after(beside, tab);
+                second.insert_after(beside, tab);
+            }
         }
     }
 
@@ -424,6 +457,14 @@ mod tests {
             fs::write(&path, &text)?;
             assert_eq!(Layout::load(dir.path()), standard);
         }
+        // The layout of a version without the tab for topics stays.
+        let old = edit("Topics,", "").replacen("fraction: 0.74", "fraction: 0.6", 1);
+        let mut kept = Layout::parse(old.as_bytes())?;
+        assert_ne!(kept, standard);
+        if let Panels::Split { fraction, .. } = &mut kept.panels {
+            *fraction = 0.74;
+        }
+        assert_eq!(kept, standard);
         Ok(())
     }
 

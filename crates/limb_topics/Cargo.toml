@@ -1,0 +1,20 @@
+[package]
+name = "limb_topics"
+description = "Topics people talk about: the answers, their files and the conversation"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+limb_assets.workspace = true
+limb_gameplay.workspace = true
+limb_project.workspace = true
+limb_scene.workspace = true
+fluent-bundle.workspace = true
+fluent-syntax.workspace = true
+ron.workspace = true
+serde = { workspace = true, features = ["rc"] }
+tempfile.workspace = true
+thiserror.workspace = true
+unic-langid.workspace = true

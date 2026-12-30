@@ -20,6 +20,7 @@ use crate::{
     picker::{Choice, Fits},
     prefab_editor,
     scene_drop::DropAnswer,
+    topics,
 };
 
 // Two lines of a name fit in the bottom panel of a 1366x768 window.
@@ -33,6 +34,8 @@ pub(crate) enum AssetAction {
     NewBlueprint,
     OpenDialogue(AssetPath),
     NewDialogue,
+    OpenTopics(AssetPath),
+    NewTopics,
     OpenItem(AssetPath),
     NewItem,
     /// A script or a schedule in this folder.
@@ -66,6 +69,7 @@ pub(crate) enum AssetKind {
     Scene,
     Prefab,
     Dialogue,
+    Topics,
     Blueprint,
     Item,
     Schedule,
@@ -85,6 +89,9 @@ impl AssetKind {
         }
         if dialogue::is_dialogue(address) {
             return Self::Dialogue;
+        }
+        if topics::is_topics(address) {
+            return Self::Topics;
         }
         if blueprint::is_blueprint(address) {
             return Self::Blueprint;
@@ -129,6 +136,7 @@ impl AssetKind {
             Self::Scene => "Scene",
             Self::Prefab => "Prefab",
             Self::Dialogue => "Dialogue",
+            Self::Topics => "Topics",
             Self::Blueprint => "Blueprint",
             Self::Item => "Item",
             Self::Schedule => "Schedule",
@@ -146,6 +154,7 @@ impl AssetKind {
             Self::Scene => &[".ron"],
             Self::Prefab => &[".prefab.ron"],
             Self::Dialogue => &[".dialogue.ron"],
+            Self::Topics => &[".topics.ron"],
             Self::Blueprint => &[".bp.ron"],
             Self::Item => &[".item.ron"],
             Self::Schedule => &[".schedule.ron"],
@@ -164,6 +173,7 @@ impl AssetKind {
             Self::Scene => ("🎬", [236, 170, 96]),
             Self::Prefab => ("📦", [122, 178, 238]),
             Self::Dialogue => ("💬", [150, 206, 190]),
+            Self::Topics => ("🗨", [214, 206, 130]),
             Self::Blueprint => ("🔀", [176, 156, 236]),
             Self::Item => ("🎒", [226, 164, 120]),
             Self::Schedule => ("🕒", [206, 190, 140]),
@@ -181,6 +191,7 @@ impl AssetKind {
         match self {
             Self::Scene | Self::Prefab => Some(AssetAction::OpenScene(path.clone())),
             Self::Dialogue => Some(AssetAction::OpenDialogue(path.clone())),
+            Self::Topics => Some(AssetAction::OpenTopics(path.clone())),
             Self::Blueprint => Some(AssetAction::OpenBlueprint(path.clone())),
             Self::Item => Some(AssetAction::OpenItem(path.clone())),
             // The browser lists no other data than .ron, which is text.
@@ -786,6 +797,7 @@ fn create_menu(ui: &mut Ui, folder: &Path) -> Option<AssetAction> {
     let mut action = None;
     for (label, create) in [
         ("Dialogue", AssetAction::NewDialogue),
+        ("Topics", AssetAction::NewTopics),
         ("Blueprint", AssetAction::NewBlueprint),
         ("Item", AssetAction::NewItem),
         (

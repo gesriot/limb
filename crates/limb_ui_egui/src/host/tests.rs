@@ -1146,3 +1146,93 @@ fn drag_from_equipment_ignores_changed_owner_or_item() -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+fn click_at(host: &mut UiHost, model: &UiModel, pos: Pos2) -> UiOutput {
+    let press = vec![Event::PointerMoved(pos), pointer(pos, true)];
+    let _ = present(host, raw(press, 1.0), model, 1.0, true);
+    present(host, raw(vec![pointer(pos, false)], 1.0), model, 1.0, true)
+}
+
+#[test]
+fn a_placed_text_stands_at_its_point_and_answers_to_a_click() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let mut host = UiHost::new(temp.path());
+    let text = PlacedText {
+        owner: OWNER,
+        id: "yes".into(),
+        text: "What happened to the bell of the mill?".into(),
+        x: 360.0,
+        y: 400.0,
+        pivot: Anchor::Bottom,
+        width: Some(150.0),
+        size: Some(20.0),
+        color: None,
+        opacity: 1.0,
+        clickable: true,
+    };
+    let quiet = PlacedText {
+        id: "quiet".into(),
+        y: 100.0,
+        clickable: false,
+        ..text.clone()
+    };
+    let mut model = UiModel::default();
+    model.add_text(text.clone())?;
+    model.add_text(quiet.clone())?;
+    let _ = present(&mut host, raw(Vec::new(), 1.0), &model, 1.0, true);
+    // Two lines or more, all of them above the point.
+    let mut above = click_at(&mut host, &model, pos2(360.0, 392.0));
+    assert!(above.capture.pointer);
+    assert_eq!(above.events.screen, Some([720.0, 480.0]));
+    let state = above.events.text(&text.widget_id());
+    assert!(state.hovered && state.width <= 150.0, "{state:?}");
+    assert!(state.height > 40.0, "{state:?}");
+    assert_eq!(above.events.take(&text.widget_id()), Some(UiEvent::Click));
+    for pos in [pos2(360.0, 412.0), pos2(360.0, 95.0)] {
+        let missed = click_at(&mut host, &model, pos);
+        assert!(missed.events.is_empty() && !missed.capture.pointer, "{pos}");
+    }
+    // In the game the mouse turns the head.
+    let moved = vec![Event::PointerMoved(pos2(360.0, 392.0))];
+    let game = present(&mut host, raw(moved, 1.0), &model, 1.0, false);
+    assert!(!game.events.text(&text.widget_id()).hovered);
+    Ok(())
+}
+
+#[test]
+fn a_link_in_a_text_is_clicked_where_it_is_drawn() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let mut host = UiHost::new(temp.path());
+    let text = "Спроси на мельнице про колокол.";
+    let link = |id: &str, word: &str| {
+        let start = text.find(word).unwrap_or_default();
+        TextLink {
+            id: id.into(),
+            range: start..start + word.len(),
+        }
+    };
+    let mut model = UiModel::default();
+    let mut panel = Panel::new(OWNER, "menu".into(), Anchor::Center, Some(400.0), true)?;
+    panel.add(Widget::LinkedText {
+        id: "said".into(),
+        text: text.into(),
+        links: vec![link("mill", "мельнице"), link("bell", "колокол")],
+    })?;
+    model.add(panel)?;
+    for _ in 0..3 {
+        let _ = present(&mut host, raw(Vec::new(), 1.0), &model, 1.0, true);
+    }
+    let corner = panel_rect(&host)?.min;
+    let mut clicked = Vec::new();
+    for step in 0..40 {
+        let pos = corner + vec2(4.0 + step as f32 * 8.0, 9.0);
+        let mut output = click_at(&mut host, &model, pos);
+        if let Some(UiEvent::Text(id)) = output.events.take(&key("said"))
+            && clicked.last() != Some(&id)
+        {
+            clicked.push(id);
+        }
+    }
+    assert_eq!(clicked, ["mill", "bell"]);
+    Ok(())
+}

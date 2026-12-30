@@ -4,7 +4,8 @@ use limb_assets::AssetPath;
 use limb_localization::LocArgs;
 use limb_scene::{ItemStack, Uuid};
 use limb_ui::{
-    EquipmentUiSlot, ItemGridItem, ItemTransfer, Panel, UiEvent, UiEvents, UiModel, Widget,
+    Anchor, EquipmentUiSlot, ItemGridItem, ItemTransfer, Panel, PlacedText, TextLink, UiEvent,
+    UiEvents, UiModel, Widget,
 };
 use mlua::{AnyUserData, Function, Lua, Table, UserData, UserDataMethods};
 
@@ -13,6 +14,9 @@ use crate::{
     api::with_context,
     inventory_api::{InventoryHandle, stack_table},
 };
+
+/// The picture before there was one.
+const SCREEN: [f32; 2] = [1280.0, 720.0];
 
 static HOOK_TOKEN: AtomicU64 = AtomicU64::new(1);
 
@@ -26,6 +30,7 @@ struct ActiveUi {
     token: u64,
     owner: Uuid,
     first_panel: usize,
+    first_text: usize,
 }
 
 impl UiFrame {
@@ -35,6 +40,10 @@ impl UiFrame {
             events,
             active: None,
         }
+    }
+
+    pub(crate) fn delivered(&mut self) -> UiEvents {
+        std::mem::take(&mut self.events).delivered()
     }
 
     pub(crate) fn finish(self) -> UiModel {
@@ -65,6 +74,7 @@ impl UiHandle {
             token,
             owner,
             first_panel: frame.model.panels().len(),
+            first_text: frame.model.texts().len(),
         });
         Ok(Self { token })
     }
@@ -74,7 +84,7 @@ impl UiHandle {
             && let Some(active) = frame.active.take()
             && !success
         {
-            frame.model.truncate(active.first_panel);
+            frame.model.truncate(active.first_panel, active.first_text);
         }
     }
 }
@@ -113,6 +123,58 @@ impl UserData for UiHandle {
                         index,
                     })
                 })
+            },
+        );
+        methods.add_method("size", |lua, this, ()| {
+            with_ui(lua, this.token, |frame, _| {
+                let [width, height] = frame.events.screen.unwrap_or(SCREEN);
+                Ok((width, height))
+            })
+        });
+        methods.add_method(
+            "text",
+            |lua, this, (id, text, x, y, options): (String, String, f32, f32, Option<Table>)| {
+                let options = match options {
+                    Some(options) => options,
+                    None => lua.create_table()?,
+                };
+                let pivot = options.raw_get::<Option<String>>("pivot")?;
+                let color = options.raw_get::<Option<Vec<u8>>>("color")?;
+                let color = color.map(|color| match color.as_slice() {
+                    [r, g, b] => Ok([*r, *g, *b, 255]),
+                    [r, g, b, a] => Ok([*r, *g, *b, *a]),
+                    _ => Err(mlua::Error::runtime(
+                        "a color is {red, green, blue, alpha}, 0–255",
+                    )),
+                });
+                let (width, size) = (options.raw_get("width")?, options.raw_get("size")?);
+                let opacity = options.raw_get::<Option<f32>>("opacity")?;
+                let clickable = options.raw_get::<Option<bool>>("clickable")?;
+                let pivot = pivot.map_or(Ok(Anchor::TopLeft), |pivot| pivot.parse());
+                let (event, state) = with_ui(lua, this.token, |frame, owner| {
+                    let text = PlacedText {
+                        owner,
+                        id,
+                        text,
+                        x,
+                        y,
+                        pivot: pivot.map_err(mlua::Error::external)?,
+                        width,
+                        size,
+                        color: color.transpose()?,
+                        opacity: opacity.unwrap_or(1.0),
+                        clickable: clickable.unwrap_or(false),
+                    };
+                    let id = text.widget_id();
+                    frame.model.add_text(text).map_err(mlua::Error::external)?;
+                    Ok((frame.events.take(&id), frame.events.text(&id)))
+                })?;
+                let shown = lua.create_table_with_capacity(0, 4)?;
+                shown.raw_set("clicked", event == Some(UiEvent::Click))?;
+                shown.raw_set("hovered", state.hovered)?;
+                shown.raw_set("width", state.width)?;
+                shown.raw_set("height", state.height)?;
+                Ok(shown)
             },
         );
     }
@@ -359,6 +421,38 @@ impl UserData for PanelHandle {
         methods.add_method("text", |lua, this, text: String| {
             this.add(lua, Widget::Text(text))
         });
+        methods.add_method(
+            "linked_text",
+            |lua, this, (id, text, links): (String, String, Vec<Table>)| {
+                let links = links
+                    .into_iter()
+                    .map(|link| {
+                        // Places of letters begin with 1 in Luau, and the last
+                        // one belongs to the link.
+                        let first: usize = link.raw_get("first")?;
+                        Ok(TextLink {
+                            id: link.raw_get("id")?,
+                            range: first.saturating_sub(1)..link.raw_get("last")?,
+                        })
+                    })
+                    .collect::<mlua::Result<Vec<_>>>()?;
+                let known: Vec<String> = links.iter().map(|link| link.id.clone()).collect();
+                let event = this.widget(
+                    lua,
+                    |_| Widget::LinkedText {
+                        id: id.clone(),
+                        text,
+                        links,
+                    },
+                    Some(&id),
+                )?;
+                // The text can be another one than the player has clicked on.
+                Ok(match event {
+                    Some(UiEvent::Text(link)) if known.contains(&link) => Some(link),
+                    _ => None,
+                })
+            },
+        );
         methods.add_method("button", |lua, this, (id, label): (String, String)| {
             let event = this.widget(
                 lua,
@@ -720,6 +814,63 @@ mod tests {
         assert!(frame.events.is_empty());
         assert!(matches!(&frame.finish().panels()[0].widgets()[1],
             Widget::Input { value, .. } if value == "Житель"));
+        Ok(())
+    }
+
+    #[test]
+    fn placed_texts_and_links_tell_what_the_player_does() -> anyhow::Result<()> {
+        let lua = Lua::new();
+        let key = |panel: &str, widget: &str| limb_ui::WidgetId {
+            owner: OWNER,
+            panel: panel.into(),
+            widget: widget.into(),
+        };
+        let mut events = UiEvents::default();
+        events.insert(key("", "yes"), UiEvent::Click);
+        events.insert(key("talk", "said"), UiEvent::Text("lighthouse".into()));
+        events.insert(key("talk", "old"), UiEvent::Text("harbor".into()));
+        events.screen = Some([800.0, 450.0]);
+        let state = limb_ui::TextState {
+            hovered: true,
+            width: 30.0,
+            height: 18.0,
+        };
+        events.measure(key("", "yes"), state);
+        lua.set_app_data(UiFrame::new(events));
+        lua.globals().set("ui", UiHandle::begin(&lua, OWNER)?)?;
+        lua.load(
+            r#"
+            local width, height = ui:size()
+            assert(width == 800 and height == 450)
+            local yes = ui:text("yes", "Да", width / 2, 400, {
+                pivot = "bottom", size = 20, color = {255, 220, 150}, opacity = 0.5, clickable = true,
+            })
+            assert(yes.clicked and yes.hovered and yes.width == 30 and yes.height == 18)
+            local no = ui:text("no", "Нет", 0, 0)
+            assert(not no.clicked and not no.hovered and no.height == 0)
+            assert(not pcall(function() ui:text("no", "again", 0, 0) end))
+            assert(not pcall(function() ui:text("bad", "", 0, 0, {pivot = "middle"}) end))
+            local talk = ui:panel("talk", "bottom", 500)
+            local said = "У маяка"
+            local link = {id = "lighthouse", first = 4, last = #said}
+            assert(talk:linked_text("said", said, {link}) == "lighthouse")
+            assert(talk:linked_text("old", said, {link}) == nil)
+        "#,
+        )
+        .exec()?;
+        UiHandle::end(&lua, true);
+        let mut frame = lua
+            .remove_app_data::<UiFrame>()
+            .ok_or_else(|| anyhow::anyhow!("expected UI frame"))?;
+        let later = frame.delivered();
+        assert!(later.is_empty());
+        assert_eq!(later.text(&key("", "yes")), state);
+        let model = frame.finish();
+        assert_eq!(model.texts().len(), 2);
+        assert_eq!(model.texts()[0].pivot, Anchor::Bottom);
+        assert_eq!(model.texts()[0].color, Some([255, 220, 150, 255]));
+        assert!(matches!(&model.panels()[0].widgets()[0],
+            Widget::LinkedText { text, links, .. } if &text[links[0].range.clone()] == "маяка"));
         Ok(())
     }
 

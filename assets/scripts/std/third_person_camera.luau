@@ -5,10 +5,17 @@
 -- Another script aims with camera:send("aim", true) and stops with false: the
 -- camera comes closer and looks over the right shoulder of its target, so that
 -- the target does not cover the middle of the screen.
+--
+-- With camera:send("talk", { speaker = entity, room = 0.5 }) it looks the speaker
+-- in the face from beside the target, and with false it returns. The face is in
+-- the middle of the upper part of the screen, `room` of its height.
 local camera_radius = 0.22
 local wall_clearance = 0.06
 local return_rate = 12.0
 local aim_rate = 10.0
+local talk_rate = 7.0
+local talk_side = math.rad(28) -- from the way between the two
+local face_size = 0.36 -- meters, with some room for a hat
 
 -- How far a sphere gets from a point in a direction. Only the scenery is in
 -- the way: a character behind the target must not move the camera.
@@ -24,10 +31,42 @@ local function ease(length, limit, dt)
     return if length > limit then limit else limit + (length - limit) * math.exp(-return_rate * dt)
 end
 
+-- Where the camera sees the face of a speaker, and its heading.
+local function portrait(self, target)
+    local talk = self.talk
+    local x, y, z = talk.speaker:get_render_position()
+    local tx, _, tz = target:get_render_position()
+    if x == nil or tx == nil then
+        return nil
+    end
+    y += self.props.face
+    local lens = math.tan((self.entity:camera_fov() or math.rad(60)) / 2)
+    -- The face takes a good half of its part of the screen.
+    local distance = math.clamp(face_size / (1.2 * talk.room * lens), 0.8, 3)
+    local way = math.atan2(tx - x, tz - z)
+    local function free(side)
+        local yaw = way + side
+        return reach(talk.speaker, x, y, z, math.sin(yaw), 0, math.cos(yaw), distance)
+    end
+    if not talk.side then
+        talk.side = if free(talk_side) >= free(-talk_side) then talk_side else -talk_side
+    end
+    distance = free(talk.side)
+    local yaw = way + talk.side
+    -- Lower than the face and level, so that the face is higher in the picture.
+    return x + math.sin(yaw) * distance, y - distance * lens * (1 - talk.room), z + math.cos(yaw) * distance, yaw
+end
+
 return {
     on_message = function(self, name, data)
         if name == "aim" then
             self.state.aiming = data == true
+        elseif name == "talk" then
+            local before = self.talk
+            self.talk = data or nil
+            if data and before and before.speaker == data.speaker then
+                self.talk.side = before.side
+            end
         end
     end,
     on_late_update = function(self, dt)
@@ -94,7 +133,26 @@ return {
         local limit = reach(target, x, shoulder, z, bx, by, bz, wanted)
         local arm = ease(self.state.arm or wanted, limit, dt)
         self.state.arm = arm
-        self.entity:set_position(x + bx * arm, shoulder + by * arm, z + bz * arm)
+        x, y, z = x + bx * arm, shoulder + by * arm, z + bz * arm
+
+        local near = self.near or 0
+        if self.talk then
+            local px, py, pz, heading = portrait(self, target)
+            if px then
+                self.portrait = { px, py, pz, heading }
+            end
+        end
+        local close = if self.talk and self.portrait then 1 else 0
+        near = close + (near - close) * math.exp(-talk_rate * dt)
+        near = if math.abs(near - close) < 0.001 then close else near
+        self.near = near
+        if near > 0 then
+            local px, py, pz, heading = table.unpack(self.portrait)
+            x, y, z = x + (px - x) * near, y + (py - y) * near, z + (pz - z) * near
+            local turn = (heading - yaw + math.pi) % (2 * math.pi) - math.pi
+            pitch, yaw = pitch * (1 - near), yaw + turn * near
+        end
+        self.entity:set_position(x, y, z)
         self.entity:set_rotation_euler(pitch, yaw, 0)
     end,
 }

@@ -18,7 +18,9 @@ pub use clock::{Clock, ClockError, ClockSnapshot, ClockTime};
 pub use dialogue_expr::{
     Effect, EffectAction, EvalContext, Expr, ExpressionError, ExpressionTypes, Reference,
 };
-pub use dialogue_state::{DialogueActive, DialogueCheck, DialogueMemory, DialogueSave};
+pub use dialogue_state::{
+    DialogueActive, DialogueCheck, DialogueMemory, DialogueSave, DialogueStep,
+};
 pub use error::{GameplayError, SaveProblem};
 pub use facts::{Fact, Facts};
 pub use facts_catalog::{FACTS_FILE, FactType, FactsCatalog, FactsError, JournalGroupDefinition};

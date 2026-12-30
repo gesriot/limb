@@ -35,6 +35,7 @@ fn usual_folder(kind: AssetKind, name: &str) -> Option<&'static str> {
         AssetKind::Image => "textures",
         AssetKind::Prefab => "prefabs",
         AssetKind::Dialogue => "dialogues",
+        AssetKind::Topics => "topics",
         AssetKind::Blueprint => "blueprints",
         AssetKind::Schedule => "schedules",
         AssetKind::Item => "items",
@@ -254,7 +255,7 @@ fn unsupported(name: &str) -> String {
         );
     }
     "Limb imports .glb, .gltf, .luau, .wav, .ogg, .png, .jpg, .jpeg and .hdr, and its own \
-     scenes, prefabs, dialogues, blueprints, schedules and items (.ron)"
+     scenes, prefabs, dialogues, topics, blueprints, schedules and items (.ron)"
         .into()
 }
 
@@ -286,6 +287,7 @@ fn split_name(name: &str) -> (&str, &str) {
     let at = [
         ".prefab.ron",
         ".dialogue.ron",
+        ".topics.ron",
         ".bp.ron",
         ".item.ron",
         ".schedule.ron",

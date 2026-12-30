@@ -5,8 +5,8 @@ use limb_assets::{AssetPath, AssetServer, TerrainData};
 use limb_core::{ActionMap, InputState, Key};
 use limb_physics::{PhysicsWorld, RayHit};
 use limb_scene::{
-    CharacterController, Entity, RenderGlobalTransform, Scene, SceneError, TerrainSample,
-    Transform, Uuid,
+    CameraComponent, CharacterController, Entity, RenderGlobalTransform, Scene, SceneError,
+    TerrainSample, Transform, Uuid,
 };
 use mlua::{
     AnyUserData, FromLua, Function, IntoLuaMulti, Lua, MetaMethod, MultiValue, Table, UserData,
@@ -263,6 +263,13 @@ impl UserData for EntityHandle {
                 }))
             })?;
             coordinates(lua, angles)
+        });
+        methods.add_method("camera_fov", |lua, handle, ()| {
+            read_context(lua, |ctx| {
+                let entity = ctx.scene.entity_by_uuid(handle.0);
+                let camera = entity.and_then(|it| ctx.scene.component::<CameraComponent>(it));
+                Ok(camera.map(|camera| camera.vertical_fov))
+            })
         });
         methods.add_method("set_position", |lua, handle, (x, y, z): (f32, f32, f32)| {
             with_context(lua, |ctx| {
@@ -773,6 +780,8 @@ mod tests {
         lua.load(
             r#"
             local camera = Scene.find_by_name("Camera")
+            assert(math.abs(camera:camera_fov() - math.rad(60)) < 0.0001)
+            assert(Scene.spawn_empty("Not a camera"):camera_fov() == nil)
             assert(camera:post_process() == nil)
             camera:set_post_process({
                 bloom = {threshold = 1.5, intensity = 0.125},

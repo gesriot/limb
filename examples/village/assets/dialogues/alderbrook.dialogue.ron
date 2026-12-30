@@ -22,7 +22,7 @@
             effects: ["mem.greetings += 1"], next: Next("hub"),
         ),
         "hub": Say(
-            text: Some("village-dlg-hub"), args: {"speaker_name": "speaker.name"},
+            args: {"speaker_name": "speaker.name"},
             next: Choices([
                 (id: "bell", text: "village-dlg-ask-bell", target: "bell_progress",
                     condition: Some("speaker.role == \"steward\" and fact(\"village.reputation\") >= 0 and not fact(\"bell.restored\") and item(\"counterweight\") < 1")),
@@ -31,8 +31,7 @@
                 (id: "refusal", text: "village-dlg-ask-trust", target: "refusal",
                     condition: Some("speaker.role == \"steward\" and fact(\"village.reputation\") < 0")),
                 (id: "weather", text: "village-dlg-ask-weather", target: "weather"),
-                (id: "rumor", text: "village-dlg-ask-rumor", target: "rumor",
-                    condition: Some("speaker.role == \"miller\"")),
+                (id: "about", text: "village-dlg-ask-about", target: "about_intro"),
                 (id: "insult", text: "village-dlg-choose-insult", target: "insult",
                     condition: Some("not mem.insulted and not fact(\"bell.restored\")")),
                 (id: "goodbye", text: "village-dlg-goodbye", target: "end"),
@@ -100,9 +99,35 @@
             text: Some("village-dlg-night"), args: {"speaker_name": "speaker.name"},
             next: Next("hub"),
         ),
-        "rumor": Say(
-            text: Some("village-dlg-rumor"), args: {"speaker_name": "speaker.name"},
-            next: Next("hub"),
+        "about_intro": Say(
+            text: Some("village-dlg-about"), args: {"speaker_name": "speaker.name"},
+            next: Next("about"),
+        ),
+        "about": Say(
+            args: {"speaker_name": "speaker.name"},
+            next: Choices([
+                (id: "mill", text: "village-dlg-ask-mill", target: "about_mill"),
+                (id: "pond", text: "village-dlg-ask-pond", target: "about_pond"),
+                (id: "people", text: "village-dlg-ask-people", target: "about_people"),
+                (id: "meadow", text: "village-dlg-ask-meadow", target: "about_meadow"),
+                (id: "back", text: "village-dlg-back", target: "hub"),
+            ]),
+        ),
+        "about_mill": Say(
+            text: Some("village-dlg-mill"), args: {"speaker_name": "speaker.name"},
+            next: Next("about"),
+        ),
+        "about_pond": Say(
+            text: Some("village-dlg-pond"), args: {"speaker_name": "speaker.name"},
+            next: Next("about"),
+        ),
+        "about_people": Say(
+            text: Some("village-dlg-people"), args: {"speaker_name": "speaker.name"},
+            next: Next("about"),
+        ),
+        "about_meadow": Say(
+            text: Some("village-dlg-meadow"), args: {"speaker_name": "speaker.name"},
+            next: Next("about"),
         ),
     },
     positions: {
@@ -122,6 +147,11 @@
         "weather": (0.0, 595.0),
         "day": (320.0, 515.0),
         "night": (320.0, 750.0),
-        "rumor": (0.0, 1020.0),
+        "about_intro": (0.0, 1000.0),
+        "about": (320.0, 1000.0),
+        "about_mill": (690.0, 760.0),
+        "about_pond": (690.0, 960.0),
+        "about_people": (690.0, 1160.0),
+        "about_meadow": (690.0, 1360.0),
     },
 )

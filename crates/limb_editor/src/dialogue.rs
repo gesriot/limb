@@ -13,12 +13,18 @@ use egui_snarl::Snarl;
 use limb_assets::AssetPath;
 use limb_game::{
     DialogueProblem as ProjectProblem, dialogue_project_files, validate_dialogue_project,
+    validate_topics_project,
 };
 use limb_gameplay::{
     DialogueGraph, DialogueProblem as GraphProblem, DialogueUsage, Expr, FactsCatalog, ItemCatalog,
     Reference,
 };
 use limb_project::Project;
+
+use crate::{
+    dock::Tab,
+    topics::{TopicsEditor, is_topics},
+};
 
 pub(crate) use files::is_dialogue;
 
@@ -488,10 +494,24 @@ impl DialogueEditor {
         }
     }
 
-    pub(crate) fn show_problems(&mut self, ui: &mut Ui, project: &Project) -> bool {
+    /// The project has changed, so look at it again.
+    pub(crate) fn forget_problems(&mut self) {
+        self.problems = None;
+    }
+
+    /// Mistakes of graphs and topics. Returns the tab with the one that the
+    /// user has chosen.
+    pub(crate) fn show_problems(
+        &mut self,
+        ui: &mut Ui,
+        project: &Project,
+        topics: &mut TopicsEditor,
+    ) -> Option<Tab> {
         ui.heading("Problems");
         if ui.button("Validate Project").clicked() || self.problems.is_none() {
-            self.problems = Some(validate_dialogue_project(project));
+            let mut problems = validate_dialogue_project(project);
+            problems.extend(validate_topics_project(project));
+            self.problems = Some(problems);
         }
         let mut open = None;
         if let Some(doc) = &self.doc
@@ -524,8 +544,9 @@ impl DialogueEditor {
             }
             for issue in problems {
                 let label = format_issue(project, issue);
-                let is_graph = address_for(project, &issue.file).is_some();
-                if is_graph {
+                let opens = address_for(project, &issue.file)
+                    .is_some_and(|file| is_dialogue(&file) || is_topics(&file));
+                if opens {
                     if ui.selectable_label(false, label).clicked() {
                         open = Some((issue.file.clone(), issue.node.clone()));
                     }
@@ -579,20 +600,14 @@ impl DialogueEditor {
                 open = Some((found.file.clone(), found.problem.node.clone()));
             }
         }
-        if let Some((file, node)) = open
-            && let Some(address) = address_for(project, &file)
-        {
-            self.request(
-                project,
-                OpenRequest {
-                    address,
-                    node,
-                    is_new: false,
-                },
-            );
-            return true;
+        let (file, node) = open?;
+        let address = address_for(project, &file)?;
+        if is_topics(&address) {
+            topics.open_at(project, address, node);
+            return Some(Tab::Topics);
         }
-        false
+        self.open_at(project, address, node);
+        Some(Tab::Dialogue)
     }
 }
 
@@ -624,8 +639,7 @@ fn address_for(project: &Project, file: &Path) -> Option<AssetPath> {
     let normalized_root = project.assets_root().canonicalize().ok()?;
     let file = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
     let relative = file.strip_prefix(normalized_root).ok()?.to_str()?;
-    let path: AssetPath = relative.replace('\\', "/").parse().ok()?;
-    is_dialogue(&path).then_some(path)
+    relative.replace('\\', "/").parse().ok()
 }
 
 struct Match {

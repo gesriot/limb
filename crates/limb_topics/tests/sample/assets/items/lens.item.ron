@@ -1,0 +1,7 @@
+(
+    name: "saltmere-lens",
+    description: "saltmere-lens-description",
+    icon: "items/lens.png",
+    world: "prefabs/lens.prefab.ron",
+    stack: 1,
+)

@@ -32,6 +32,7 @@ use crate::{
     stats::StatsPanel,
     terrain::{self, BrushViewport},
     toolbar::{Leave, LeaveStep, Toolbar},
+    topics::{self, TopicsEditor},
     waypoints,
 };
 
@@ -44,6 +45,7 @@ pub(crate) enum Tab {
     Assets,
     Blueprint,
     Dialogue,
+    Topics,
     Item,
     Problems,
     Stats,
@@ -60,6 +62,7 @@ impl Tab {
             Self::Assets => "Asset Browser",
             Self::Blueprint => "Blueprint",
             Self::Dialogue => "Dialogue",
+            Self::Topics => "Topics",
             Self::Item => "Item",
             Self::Problems => "Problems",
             Self::Stats => "Stats",
@@ -93,6 +96,7 @@ pub struct EditorDock {
     stats_panel: StatsPanel,
     blueprint: BlueprintEditor,
     dialogue: DialogueEditor,
+    topics: TopicsEditor,
     /// A file dropped in Viewport, and where: from (0, 0) to (1, 1).
     viewport_drop: Option<(Dropped, Vec2)>,
     /// The folder for the files that the author is about to choose.
@@ -349,6 +353,7 @@ impl EditorDock {
             stats_panel: StatsPanel::default(),
             blueprint: BlueprintEditor::default(),
             dialogue: DialogueEditor::default(),
+            topics: TopicsEditor::default(),
             viewport_drop: None,
             import_folder: None,
             import_files: None,
@@ -489,6 +494,7 @@ impl EditorDock {
         Ok(editor.is_dirty()
             || self.blueprint.is_dirty()
             || self.dialogue.is_dirty()
+            || self.topics.is_dirty()
             || editor.items.is_dirty()
             || editor.schedules.is_dirty())
     }
@@ -506,6 +512,11 @@ impl EditorDock {
             && let Some(project) = editor.project()
         {
             self.dialogue.save_open(project);
+        }
+        if self.topics.is_dirty()
+            && let Some(project) = editor.project()
+        {
+            self.topics.save_open(project);
         }
         if editor.items.is_dirty() {
             editor.save_item_asset();
@@ -575,6 +586,7 @@ impl EditorDock {
             .is_ok()
         });
         let mut viewer = Viewer {
+            focused: focused_tab(&mut self.state),
             viewport_texture,
             input: ViewportInput::default(),
             editor,
@@ -599,6 +611,8 @@ impl EditorDock {
             dialogue: &mut self.dialogue,
             dialogue_visible: false,
             focus_dialogue: false,
+            topics: &mut self.topics,
+            focus_topics: false,
             focus_item: false,
             viewport_drop: &mut self.viewport_drop,
             import_folder: &mut self.import_folder,
@@ -637,7 +651,11 @@ impl EditorDock {
             None => {}
         }
         let unsaved = |editor: &EditorState| {
-            let documents = [viewer.blueprint.unsaved(), viewer.dialogue.unsaved()];
+            let documents = [
+                viewer.blueprint.unsaved(),
+                viewer.dialogue.unsaved(),
+                viewer.topics.unsaved(),
+            ];
             let documents = documents.into_iter().flatten();
             documents.chain(editor.unsaved_files()).collect()
         };
@@ -657,6 +675,7 @@ impl EditorDock {
             (focus_problems, Tab::Problems),
             (viewer.focus_blueprint, Tab::Blueprint),
             (viewer.focus_dialogue, Tab::Dialogue),
+            (viewer.focus_topics, Tab::Topics),
             (viewer.focus_item, Tab::Item),
             // Show the scene that was just opened, not the dialogue in front.
             (self.toolbar.take_opened_scene(), Tab::Viewport),
@@ -703,6 +722,7 @@ impl EditorDock {
                         viewer.editor.asset_browser.refresh();
                     }
                 }
+                Some(Tab::Topics) => viewer.save_topics(),
                 Some(Tab::Item) => {
                     if viewer.editor.mode() == EditorMode::Edit {
                         viewer.editor.save_item_asset();
@@ -734,7 +754,10 @@ impl EditorDock {
             && !viewer.gizmo.dragging()
             && !viewer.editor.terrain_tools.brushing()
             && !viewer.dialogue_visible
-            && focused_tab(&mut self.state) != Some(Tab::Blueprint)
+            && !matches!(
+                focused_tab(&mut self.state),
+                Some(Tab::Blueprint | Tab::Topics)
+            )
             && let Some(redo) =
                 history_shortcut(ui.ctx(), flying || viewer.input.navigation.blocked)
         {
@@ -797,6 +820,10 @@ struct Viewer<'a> {
     dialogue: &'a mut DialogueEditor,
     dialogue_visible: bool,
     focus_dialogue: bool,
+    topics: &'a mut TopicsEditor,
+    focus_topics: bool,
+    /// The tab that gets the keys.
+    focused: Option<Tab>,
     focus_item: bool,
     viewport_drop: &'a mut Option<(Dropped, Vec2)>,
     import_folder: &'a mut Option<PathBuf>,
@@ -816,6 +843,15 @@ impl Viewer<'_> {
         self.focus_item = true;
     }
 
+    fn save_topics(&mut self) {
+        if let Some(project) = self.editor.project()
+            && self.topics.save_open(project)
+        {
+            self.dialogue.forget_problems();
+            self.editor.asset_browser.refresh();
+        }
+    }
+
     /// Another version of a file took its place on the disk. Documents that
     /// are open without edits show it too.
     fn reread(&mut self, path: &limb_assets::AssetPath) {
@@ -823,6 +859,7 @@ impl Viewer<'_> {
             .reread(self.editor.asset_browser.root(), path);
         if let Some(project) = self.editor.project() {
             self.dialogue.reread(project, path);
+            self.topics.reread(project, path);
         }
         self.editor.reread(path);
     }
@@ -900,6 +937,18 @@ impl Viewer<'_> {
                 self.focus_dialogue = true;
                 return;
             }
+            AssetAction::OpenTopics(address) => {
+                if let Some(project) = self.editor.project() {
+                    self.topics.open_at(project, address, None);
+                    self.focus_topics = true;
+                }
+                return;
+            }
+            AssetAction::NewTopics => {
+                self.topics.new_topics();
+                self.focus_topics = true;
+                return;
+            }
             AssetAction::OpenItem(address) => return self.open_item(Some(address)),
             AssetAction::NewItem => return self.open_item(None),
             AssetAction::NewFile(kind, folder) => {
@@ -948,6 +997,11 @@ impl Viewer<'_> {
             self.dialogue
                 .open_at(project, address, problem.node.clone());
             self.focus_dialogue = true;
+        } else if topics::is_topics(&address)
+            && let Some(project) = self.editor.project()
+        {
+            self.topics.open_at(project, address, problem.node.clone());
+            self.focus_topics = true;
         } else if let Some(action) = self.editor.asset_browser.opening(&address) {
             self.asset_action(action);
         } else {
@@ -1119,6 +1173,7 @@ impl TabViewer for Viewer<'_> {
                 | Tab::Assets
                 | Tab::Blueprint
                 | Tab::Dialogue
+                | Tab::Topics
                 | Tab::Item
         ); 2]
     }
@@ -1164,6 +1219,19 @@ impl TabViewer for Viewer<'_> {
                 }
                 return;
             }
+            Tab::Topics => {
+                let focused = self.focused == Some(Tab::Topics) && self.input_allowed;
+                if let Some(project) = self.editor.project()
+                    && self.topics.show(ui, project, focused)
+                {
+                    self.dialogue.forget_problems();
+                    self.editor.asset_browser.refresh();
+                }
+                if let Some(graph) = self.topics.take_graph() {
+                    self.asset_action(AssetAction::OpenDialogue(graph));
+                }
+                return;
+            }
             Tab::Problems => {
                 let opened = self
                     .editor
@@ -1173,7 +1241,9 @@ impl TabViewer for Viewer<'_> {
                     self.open_problem(&problem);
                 }
                 if let Some(project) = self.editor.project() {
-                    self.focus_dialogue |= self.dialogue.show_problems(ui, project);
+                    let opened = self.dialogue.show_problems(ui, project, self.topics);
+                    self.focus_dialogue |= opened == Some(Tab::Dialogue);
+                    self.focus_topics |= opened == Some(Tab::Topics);
                 }
                 return;
             }

@@ -56,6 +56,7 @@ pub struct Localization {
     bundles: BTreeMap<LanguageIdentifier, Bundle>,
     warned_keys: BTreeSet<String>,
     next_scan: Instant,
+    revision: u64,
 }
 
 /// Keys with values in each declared language. Includes `message.attribute`
@@ -88,6 +89,7 @@ impl Localization {
                 bundles: catalogs.bundles,
                 warned_keys: BTreeSet::new(),
                 next_scan: Instant::now() + RELOAD_INTERVAL,
+                revision: 0,
             },
             report,
         )
@@ -104,7 +106,14 @@ impl Localization {
             .filter(|language| self.languages.contains(language))
             .ok_or_else(|| LocalizationError::UndeclaredLanguage(tag.to_owned()))?;
         self.language = language;
+        self.revision += 1;
         Ok(())
+    }
+
+    /// Another number after every change of the language or of the texts, for
+    /// values worked out from them.
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     pub fn title(&mut self, project_name: &str) -> String {
@@ -182,6 +191,7 @@ impl Localization {
             return false;
         }
         self.bundles = catalogs.bundles;
+        self.revision += 1;
         true
     }
 }

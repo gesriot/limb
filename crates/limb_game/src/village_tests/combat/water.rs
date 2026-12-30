@@ -40,7 +40,22 @@ impl Run {
             assert_eq!(self.overlay("Player")?, None, "{button:?}");
         }
         assert_eq!(self.clip("Player")?.0, "swim");
+        // The screen does not offer what a swimmer cannot do.
+        assert_eq!(self.hints()?, (false, true));
         self.check_scripts()
+    }
+
+    /// Whether the screen names the keys of the spells, and those of a swimmer.
+    fn hints(&self) -> Result<(bool, bool)> {
+        let model = &self.sim.presentation().model;
+        let mut panels = model.panels().iter();
+        let counters = panels.find(|panel| panel.id == "counters");
+        let counters = counters.context("the panel of the player")?;
+        let has = |start: &str| {
+            let mut widgets = counters.widgets().iter();
+            widgets.any(|it| matches!(it, Widget::Text(text) if text.starts_with(start)))
+        };
+        Ok((has("[Q]"), has("[Space]")))
     }
 }
 
@@ -109,6 +124,7 @@ fn village_player_swims_the_pond_dives_saves_under_water_and_climbs_out() -> Res
     run.hold(Key::W, 0.5)?;
     assert_eq!(run.depth()?, (0.0, false));
     run.input.press(Key::W);
+    assert_eq!(run.hints()?, (true, false));
     run.until(6.0, "swimming", |run| Ok(run.depth()?.1))?;
     // The head stays above the waves all the way.
     let mut deepest = 0.0_f32;
@@ -164,6 +180,28 @@ fn village_player_swims_the_pond_dives_saves_under_water_and_climbs_out() -> Res
     run.input.release(Key::W);
     run.tap(Key::R)?;
     run.check_scripts()
+}
+
+/// Slots from before the pond keep their own scene, and that one has no water.
+#[test]
+fn village_pond_without_water_lets_the_player_out() -> Result<()> {
+    let slots = tempfile::tempdir()?;
+    let (mut run, _) = open(&slots)?;
+    let pond = run.entity("Mill pond")?;
+    run.sim.scene_mut().despawn_recursive(pond)?;
+    for way in [Vec3::NEG_X, Vec3::X] {
+        run.place_player(Vec3::new(8.69, 0.02, 28.4))?;
+        run.look_along(way)?;
+        for _ in 0..90 {
+            run.tick()?;
+        }
+        let bottom = run.position("Player")?.y;
+        assert!(bottom < -1.0, "{bottom}");
+        run.input.press(Key::W);
+        run.until(3.0, "the shore", |run| Ok(run.position("Player")?.y > 0.5))?;
+        run.input.release(Key::W);
+    }
+    Ok(())
 }
 
 #[test]
