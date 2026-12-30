@@ -308,10 +308,15 @@ impl ItemDocument {
                 if text == known || *text == now || text.trim().is_empty() && now.is_empty() {
                     continue;
                 }
-                // A new item has not been compared with the files yet.
-                let new = self.saved.is_none() && known.is_empty();
+                // The key of a new item may be made of its ID. The author has
+                // not seen what the files have under it.
                 ensure!(
-                    new || *known == now,
+                    self.text_keys.contains(key) || now.is_empty(),
+                    "the project already has a {language} text for {key}: {now:?}. Enter this \
+                     key to edit that text, or choose another key"
+                );
+                ensure!(
+                    *known == now,
                     "the {language} text of {key} changed on the disk; reopen the item before saving"
                 );
                 catalog.set(key, text)?;
@@ -1132,6 +1137,18 @@ mod tests {
         doc.draft
             .texts
             .insert("en".into(), texts("Coin", "Old.\nHeavy."));
+        doc.draft.texts.insert("ru".into(), texts("Монета", ""));
+        // Somebody has written a text for the key that this ID makes. It is
+        // not lost, and the author who enters the key can edit it.
+        assert!(!inspector.save(files));
+        assert!(error(&inspector).contains("item-coin-name: \"Грош\""));
+        assert_eq!(fs::read_to_string(locales.join("ru/main.ftl"))?, manual);
+        assert!(!project.assets_root().join("items/coin.item.ron").exists());
+        let doc = inspector.document.as_mut().context("a new item")?;
+        doc.draft.definition.name = "item-coin-name".into();
+        doc.follow_keys(files)?;
+        assert_eq!(doc.draft.texts["ru"].name, "Грош");
+        assert_eq!(doc.draft.texts["en"].name, "Coin");
         doc.draft.texts.insert("ru".into(), texts("Монета", ""));
         assert!(inspector.save(files));
         assert!(matches!(
