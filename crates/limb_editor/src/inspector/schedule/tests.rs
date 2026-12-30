@@ -39,7 +39,7 @@ impl Fixture {
         let document = self.schedules.follow_file(self.temp.path(), path)?;
         document.editing = Some(Step {
             at: Moment {
-                scene_edits: 7,
+                scene_state: Some(7),
                 number,
             },
             entries: document.draft.clone(),
@@ -140,6 +140,68 @@ fn undo_goes_back_through_the_edits_of_several_schedules() -> Result<()> {
     // Nothing is redone over a newer edit.
     fixture.edit_file(OTHER, 4, remove)?;
     assert_eq!(fixture.schedules.history_available(7), (true, false));
+    Ok(())
+}
+
+#[test]
+fn the_common_undo_goes_through_edits_of_schedules_and_of_the_scene() -> Result<()> {
+    const OTHER: &str = "schedules/mill.schedule.ron";
+    let fixture = Fixture::new()?;
+    let root = fixture.temp.path();
+    fs::copy(root.join(PATH), root.join(OTHER))?;
+    let mut editor = EditorState::with_root(root, LogBuffer::new(8))?;
+    let edit = |editor: &mut EditorState, path: &str, number: u64, at: u16| -> Result<()> {
+        let scene_state = Some(editor.scene_state());
+        let document = editor.schedules.follow_file(root, path)?;
+        document.editing = Some(Step {
+            at: Moment {
+                scene_state,
+                number,
+            },
+            entries: document.draft.clone(),
+        });
+        document.draft[0].at = at;
+        document.flush();
+        Ok(())
+    };
+    let empty = editor.scene().roots().len();
+    let state = |editor: &EditorState| {
+        let at = |path: &str| editor.schedules.open[path].draft[0].at;
+        (at(PATH), editor.scene().roots().len() - empty, at(OTHER))
+    };
+    edit(&mut editor, PATH, 1, 60)?;
+    editor.create_entity(None, None)?;
+    edit(&mut editor, OTHER, 2, 120)?;
+
+    let steps = [(480, 0, 480), (60, 0, 480), (60, 1, 480), (60, 1, 120)];
+    assert_eq!(state(&editor), steps[3]);
+    for _ in 0..2 {
+        for step in steps[..3].iter().rev() {
+            editor.undo_or_redo(false)?;
+            assert_eq!(state(&editor), *step);
+        }
+        assert_eq!(editor.history_available(), (false, true));
+        for step in &steps[1..] {
+            editor.undo_or_redo(true)?;
+            assert_eq!(state(&editor), *step);
+        }
+        assert_eq!(editor.history_available(), (true, false));
+    }
+
+    // An edit of the scene leaves nothing to redo in the place where it began.
+    for _ in 0..3 {
+        editor.undo_or_redo(false)?;
+    }
+    editor.create_entity(None, None)?;
+    editor.undo_or_redo(false)?;
+    editor.undo_or_redo(true)?;
+    assert_eq!(state(&editor), (480, 1, 480));
+    assert_eq!(editor.history_available(), (true, false));
+
+    // Another scene begins its own history.
+    edit(&mut editor, PATH, 3, 90)?;
+    editor.new_scene()?;
+    assert_eq!(editor.history_available(), (false, false));
     Ok(())
 }
 

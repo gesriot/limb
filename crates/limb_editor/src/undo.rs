@@ -405,7 +405,12 @@ impl EditorCommand {
 }
 
 pub(crate) struct UndoStack {
-    history: Vec<EditorCommand>,
+    /// Each command with the number of the state that it leads to.
+    history: Vec<(u64, EditorCommand)>,
+    /// The number of the state before the first command.
+    first: u64,
+    /// The highest number so far. None is given twice, also not to two scenes.
+    last: u64,
     // The boundary between commands already applied and commands that can be redone.
     cursor: usize,
     /// The cursor that matches the file, while that state is still reachable.
@@ -416,6 +421,8 @@ impl Default for UndoStack {
     fn default() -> Self {
         Self {
             history: Vec::new(),
+            first: 0,
+            last: 0,
             cursor: 0,
             saved: Some(0),
         }
@@ -427,15 +434,28 @@ impl UndoStack {
         self.history.truncate(self.cursor);
         self.saved = self.saved.filter(|&saved| saved <= self.cursor);
         if self.history.len() == HISTORY_LIMIT {
-            self.history.remove(0);
+            self.first = self.history.remove(0).0;
             self.saved = self.saved.and_then(|saved| saved.checked_sub(1));
         }
-        self.history.push(command);
+        self.last += 1;
+        self.history.push((self.last, command));
         self.cursor = self.history.len();
     }
 
     pub(crate) fn clear(&mut self) {
-        *self = Self::default();
+        let first = self.last + 1;
+        *self = Self {
+            first,
+            last: first,
+            ..Self::default()
+        };
+    }
+
+    /// The number of the current state. Undo and Redo come back to the same one.
+    pub(crate) fn state(&self) -> u64 {
+        self.cursor
+            .checked_sub(1)
+            .map_or(self.first, |index| self.history[index].0)
     }
 
     pub(crate) fn mark_saved(&mut self) {
@@ -460,7 +480,7 @@ impl UndoStack {
         } else {
             self.cursor.checked_sub(1)?
         };
-        match self.history.get(index)? {
+        match &self.history.get(index)?.1 {
             EditorCommand::TerrainStroke { change } => Some(&change.path),
             _ => None,
         }
@@ -476,7 +496,10 @@ impl UndoStack {
             return Ok(false);
         }
         let index = self.cursor - 1;
-        if let Err(error) = self.history[index].apply(Direction::Undo, scene, assets, registry) {
+        if let Err(error) = self.history[index]
+            .1
+            .apply(Direction::Undo, scene, assets, registry)
+        {
             tracing::error!(%error, "Undo failed");
             return Err(error);
         }
@@ -494,7 +517,9 @@ impl UndoStack {
             return Ok(false);
         }
         if let Err(error) =
-            self.history[self.cursor].apply(Direction::Redo, scene, assets, registry)
+            self.history[self.cursor]
+                .1
+                .apply(Direction::Redo, scene, assets, registry)
         {
             tracing::error!(%error, "Redo failed");
             return Err(error);

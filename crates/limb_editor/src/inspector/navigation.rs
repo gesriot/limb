@@ -103,7 +103,7 @@ pub(super) fn draw_resident(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) ->
                     state.assets.root(),
                     state.scene(),
                     &resident.schedule,
-                    state.scene_edits(),
+                    state.scene_state(),
                 );
                 state.schedules = schedules;
             }

@@ -33,7 +33,8 @@ pub(crate) struct Schedules {
 /// edit, wherever it was made.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Moment {
-    scene_edits: u64,
+    /// None once the common Undo and Redo do not lead there any more.
+    scene_state: Option<u64>,
     number: u64,
 }
 
@@ -165,12 +166,12 @@ impl Schedules {
 
     /// The schedule whose edit is the next to undo or redo, unless the scene
     /// was edited after it.
-    fn next_in_history(&self, redo: bool, scene_edits: u64) -> Option<&str> {
+    fn next_in_history(&self, redo: bool, scene_state: u64) -> Option<&str> {
         let next = |redo: bool| {
             self.open.iter().filter_map(move |(path, document)| {
                 let steps = if redo { &document.redo } else { &document.undo };
                 let at = steps.last()?.at;
-                (at.scene_edits == scene_edits).then_some((at, path.as_str()))
+                (at.scene_state == Some(scene_state)).then_some((at, path.as_str()))
             })
         };
         let undo = next(false).max();
@@ -184,15 +185,24 @@ impl Schedules {
             .map(|(_, path)| path)
     }
 
+    /// The scene is edited in this state, which leaves nothing to redo there.
+    /// The buttons of a schedule still have its steps.
+    pub(crate) fn drop_redo(&mut self, scene_state: u64) {
+        let steps = self.open.values_mut().flat_map(|open| &mut open.redo);
+        for step in steps.filter(|step| step.at.scene_state == Some(scene_state)) {
+            step.at.scene_state = None;
+        }
+    }
+
     /// Whether the latest edit was made here and can be undone and redone.
-    pub(crate) fn history_available(&self, scene_edits: u64) -> (bool, bool) {
-        let available = |redo| self.next_in_history(redo, scene_edits).is_some();
+    pub(crate) fn history_available(&self, scene_state: u64) -> (bool, bool) {
+        let available = |redo| self.next_in_history(redo, scene_state).is_some();
         (available(false), available(true))
     }
 
     /// Returns false when this belongs to the history of the scene.
-    pub(crate) fn history(&mut self, redo: bool, scene_edits: u64) -> bool {
-        let next = self.next_in_history(redo, scene_edits).map(str::to_owned);
+    pub(crate) fn history(&mut self, redo: bool, scene_state: u64) -> bool {
+        let next = self.next_in_history(redo, scene_state).map(str::to_owned);
         next.and_then(|path| self.open.get_mut(&path))
             .is_some_and(|document| document.history(redo))
     }
@@ -224,11 +234,11 @@ impl Schedules {
         root: &Path,
         scene: &Scene,
         path: &str,
-        scene_edits: u64,
+        scene_state: u64,
     ) {
         self.shown += 1;
         let at = Moment {
-            scene_edits,
+            scene_state: Some(scene_state),
             number: self.shown,
         };
         let document = match self.follow_file(root, path) {

@@ -249,7 +249,7 @@ mod tests {
 
         let (authored, edits) = (
             state.serialize(uuid, "ParticleEmitter")?,
-            state.scene_edits(),
+            state.scene_state(),
         );
         let title = state.title();
         let mut input = InputState::default();
@@ -265,7 +265,7 @@ mod tests {
         state.scene_mut().set_particle_preview(None);
         assert_eq!(run(&mut state)?, 0);
         assert_eq!(state.serialize(uuid, "ParticleEmitter")?, authored);
-        assert_eq!((state.scene_edits(), state.title()), (edits, title));
+        assert_eq!((state.scene_state(), state.title()), (edits, title));
 
         // Play has particles of its own and leaves none behind.
         state.play()?;

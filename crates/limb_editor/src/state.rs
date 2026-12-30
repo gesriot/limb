@@ -90,8 +90,6 @@ pub(crate) struct EditorState {
     pub(crate) terrain_tools: crate::terrain::TerrainTools,
     pub(crate) placement: crate::placement::PlacementTools,
     undo: UndoStack,
-    /// Counts the edits, undos and redos of the scene.
-    scene_edits: u64,
     editing: Option<(Uuid, &'static str)>,
     coalescer: EditCoalescer,
     prefab_document_action: Option<toolbar::Action>,
@@ -145,7 +143,6 @@ impl EditorState {
             terrain_tools: crate::terrain::TerrainTools::default(),
             placement: crate::placement::PlacementTools::default(),
             undo: UndoStack::default(),
-            scene_edits: 0,
             editing: None,
             coalescer: EditCoalescer::default(),
             prefab_document_action: None,
@@ -543,7 +540,6 @@ impl EditorState {
         self.asset_browser.clear_model_selection_cache();
         self.editor_scene = scene;
         self.scene_path = path;
-        self.scene_edits += 1;
         self.selected = None;
         self.terrain_tools = crate::terrain::TerrainTools::default();
         self.day_cycle_preview = None;
@@ -652,14 +648,15 @@ impl EditorState {
 
     pub(crate) fn push(&mut self, command: EditorCommand) {
         if self.runtime.is_none() {
+            self.schedules.drop_redo(self.undo.state());
             self.undo.push(command);
-            self.scene_edits += 1;
             self.dirty = true;
         }
     }
 
-    pub(crate) fn scene_edits(&self) -> u64 {
-        self.scene_edits
+    /// The state of the scene's history. It comes back with Undo and Redo.
+    pub(crate) fn scene_state(&self) -> u64 {
+        self.undo.state()
     }
 
     /// Whether there is something to undo and to redo.
@@ -667,7 +664,7 @@ impl EditorState {
         if self.runtime.is_some() {
             return (false, false);
         }
-        let (undo, redo) = self.schedules.history_available(self.scene_edits);
+        let (undo, redo) = self.schedules.history_available(self.undo.state());
         (undo || self.undo.can_undo(), redo || self.undo.can_redo())
     }
 
@@ -678,7 +675,7 @@ impl EditorState {
         self.finish_terrain_stroke();
         self.finish_edit()
             .inspect_err(|error| tracing::error!(%error, "Could not finish inspector edit"))?;
-        if self.schedules.history(redo, self.scene_edits) {
+        if self.schedules.history(redo, self.undo.state()) {
             return Ok(());
         }
         let terrain_path = self.undo.terrain_path(redo).cloned();
@@ -693,7 +690,6 @@ impl EditorState {
             // An undo after Save can itself create unsaved edits, and an undo
             // back to the saved scene leaves none.
             self.dirty = !self.undo.is_saved();
-            self.scene_edits += 1;
             if let Some(path) = terrain_path {
                 self.terrain_tools.changed(path);
             }
