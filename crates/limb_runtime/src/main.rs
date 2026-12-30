@@ -53,7 +53,7 @@ use winit::{
 
 use cli::{BenchmarkWindow, Options};
 use live_stats::{LiveStats, WARMUP_FRAMES};
-use profile::{FrameSample, Profile};
+use profile::{Acquire, FrameSample, Profile};
 use stress::StressScene;
 
 enum GameWorld {
@@ -154,7 +154,7 @@ struct GameWindow {
     window: Arc<Window>,
     time: Option<Time>,
     previous_present: Option<Instant>,
-    pending_acquire: Duration,
+    pending_acquire: Acquire,
     keys: InputState<KeyCode>,
     input: InputState<Key>,
     cursor: game_input::GameCursor,
@@ -266,7 +266,7 @@ impl GameWindow {
             window,
             time: None,
             previous_present: None,
-            pending_acquire: Duration::ZERO,
+            pending_acquire: Acquire::default(),
             keys: InputState::default(),
             input: InputState::default(),
             cursor: game_input::GameCursor::default(),
@@ -327,7 +327,7 @@ impl GameWindow {
         self.release_input();
         self.time = None;
         self.previous_present = None;
-        self.pending_acquire = Duration::ZERO;
+        self.pending_acquire = Acquire::default();
         if let Some(stats) = &mut self.live_stats {
             stats.pause();
         }
@@ -397,7 +397,7 @@ impl GameWindow {
             let (frame, wait) = self.surface.acquire_profiled(&self.gpu)?;
             // A frame interval can span failed attempts to acquire an image.
             // Count their wait towards the next successful presentation too.
-            self.pending_acquire = self.pending_acquire.saturating_add(wait);
+            self.pending_acquire.add(wait);
             frame
         } else {
             self.surface.acquire(&self.gpu)?
@@ -560,7 +560,7 @@ impl GameWindow {
             }
         }
         if let (Some(stats), Some(cpu)) = (&mut self.live_stats, cpu) {
-            stats.record(begin, presented, cpu, acquire);
+            stats.record(begin, presented, cpu, acquire.total());
         }
         if !profiling {
             return Ok(None);
@@ -730,6 +730,7 @@ impl ApplicationHandler for RuntimeApp {
             }
             WindowEvent::Occluded(occluded) => {
                 window.occluded = occluded;
+                tracing::info!(occluded, "Window visibility");
                 if occluded {
                     window.pause_presenting();
                 } else if window.drawable() {

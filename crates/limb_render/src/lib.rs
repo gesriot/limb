@@ -145,6 +145,18 @@ pub struct WindowFrame {
     suboptimal: bool,
 }
 
+/// What the CPU waited for before it could draw a frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AcquireTimings {
+    /// The GPU had to finish an earlier frame.
+    pub gpu: Duration,
+    /// The window system had to hand out an image.
+    pub image: Duration,
+}
+
+/// A wait worth a line in the log: a player sees it as a stop.
+const LONG_WAIT: Duration = Duration::from_millis(250);
+
 /// CPU wall time spent in the queue calls (not time on the GPU).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PresentationTimings {
@@ -431,8 +443,8 @@ where
     pub fn acquire_profiled(
         &mut self,
         gpu: &GpuContext,
-    ) -> Result<(Option<WindowFrame>, Duration)> {
-        let mut wait = Duration::ZERO;
+    ) -> Result<(Option<WindowFrame>, AcquireTimings)> {
+        let mut wait = AcquireTimings::default();
         let frame = self.acquire_impl(gpu, Some(&mut wait))?;
         Ok((frame, wait))
     }
@@ -440,13 +452,14 @@ where
     fn acquire_impl(
         &mut self,
         gpu: &GpuContext,
-        wait: Option<&mut Duration>,
+        wait: Option<&mut AcquireTimings>,
     ) -> Result<Option<WindowFrame>> {
         gpu.check_device()?;
         let Some(size) = self.size else {
             return Ok(None);
         };
         let start = Instant::now();
+        let frames_ahead = self.in_flight.len();
         while self.in_flight.len() >= MAX_FRAMES_IN_FLIGHT {
             gpu.device
                 .poll(wgpu::PollType::Wait {
@@ -455,9 +468,32 @@ where
                 })
                 .context("waiting for the GPU to finish an earlier frame")?;
         }
+        let free = Instant::now();
         let result = self.surface.get_current_texture();
+        let timings = AcquireTimings {
+            gpu: free - start,
+            image: free.elapsed(),
+        };
+        if timings.gpu + timings.image >= LONG_WAIT {
+            let outcome = match &result {
+                wgpu::CurrentSurfaceTexture::Success(_) => "success",
+                wgpu::CurrentSurfaceTexture::Suboptimal(_) => "suboptimal",
+                wgpu::CurrentSurfaceTexture::Timeout => "timeout",
+                wgpu::CurrentSurfaceTexture::Occluded => "occluded",
+                wgpu::CurrentSurfaceTexture::Outdated => "outdated",
+                wgpu::CurrentSurfaceTexture::Lost => "lost",
+                wgpu::CurrentSurfaceTexture::Validation => "validation",
+            };
+            tracing::info!(
+                gpu_ms = timings.gpu.as_millis(),
+                image_ms = timings.image.as_millis(),
+                frames_ahead,
+                outcome,
+                "Long wait for a frame to draw into"
+            );
+        }
         if let Some(wait) = wait {
-            *wait = start.elapsed();
+            *wait = timings;
         }
         let (texture, suboptimal) = match result {
             wgpu::CurrentSurfaceTexture::Success(frame) => (frame, false),

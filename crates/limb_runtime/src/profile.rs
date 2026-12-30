@@ -2,16 +2,38 @@ use std::{num::NonZeroUsize, time::Duration};
 
 use anyhow::{Context, Result};
 use limb_game::SimulationTimings;
-use limb_render::{GpuTimestampReport, PresentationTimings, RenderStats, RenderTimings};
+use limb_render::{
+    AcquireTimings, GpuTimestampReport, PresentationTimings, RenderStats, RenderTimings,
+};
 
 use crate::live_stats::WARMUP_FRAMES;
 const CPU_BUDGET_NS: u128 = 4_000_000;
 const SLOW_FRAME_COUNT: usize = 5;
 
+/// The wait for one presented frame, together with the attempts before it that
+/// brought no image.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Acquire {
+    pub(crate) attempts: u32,
+    pub(crate) wait: AcquireTimings,
+}
+
+impl Acquire {
+    pub(crate) fn add(&mut self, wait: AcquireTimings) {
+        self.attempts += 1;
+        self.wait.gpu += wait.gpu;
+        self.wait.image += wait.image;
+    }
+
+    pub(crate) fn total(&self) -> Duration {
+        self.wait.gpu + self.wait.image
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct FrameSample {
     pub(crate) interval: Duration,
-    pub(crate) acquire: Duration,
+    pub(crate) acquire: Acquire,
     pub(crate) presentation: PresentationTimings,
     pub(crate) simulation: SimulationTimings,
     pub(crate) rendering: RenderTimings,
@@ -23,6 +45,8 @@ pub(crate) struct Profile {
     target: NonZeroUsize,
     presented: usize,
     cold: Option<Duration>,
+    /// The slowest frame of the warmup after the first one, with its number.
+    warmup: Option<(usize, FrameSample)>,
     warm: Vec<FrameSample>,
     gpu: GpuTimestampReport,
 }
@@ -36,6 +60,7 @@ impl Profile {
             target,
             presented: 0,
             cold: None,
+            warmup: None,
             warm,
             gpu: GpuTimestampReport::default(),
         })
@@ -62,6 +87,12 @@ impl Profile {
         self.presented += 1;
         if self.presented == 1 {
             self.cold = Some(frame.interval);
+        } else if self.presented <= WARMUP_FRAMES
+            && self
+                .warmup
+                .is_none_or(|(_, slowest)| slowest.interval < frame.interval)
+        {
+            self.warmup = Some((self.presented, frame));
         }
         if self.presented > WARMUP_FRAMES {
             self.warm.push(frame);
@@ -96,6 +127,10 @@ impl Profile {
         }
         if let Some(cold) = self.cold {
             println!("Cold first frame: {:.3} ms", milliseconds(cold));
+        }
+        if let Some((number, slowest)) = &self.warmup {
+            println!("Slowest other frame of the warmup (presentation ordinal, ms):");
+            report_frame(*number, slowest);
         }
         if count == 0 {
             println!("No warm samples; report needs more than {WARMUP_FRAMES} presented frames.");
@@ -137,10 +172,19 @@ impl Profile {
                 "CPU budget (hierarchy + camera culling + shadow culling + buffer preparation): {cpu:.3} ms | < 4 ms: {status}"
             );
         }
-        if let Some((mean, p99)) =
-            summarize_durations(self.warm.iter().map(|sample| sample.acquire))
-        {
-            println!("Wait for a frame to draw into (mean / p99): {mean:.3} / {p99:.3} ms");
+        for (label, get) in [
+            (
+                "Wait for a frame to draw into",
+                (|sample| sample.acquire.total()) as fn(&FrameSample) -> Duration,
+            ),
+            ("  for the GPU", |sample| sample.acquire.wait.gpu),
+            ("  for an image of the window", |sample| {
+                sample.acquire.wait.image
+            }),
+        ] {
+            if let Some((mean, p99)) = summarize_durations(self.warm.iter().map(get)) {
+                println!("{label} (mean / p99): {mean:.3} / {p99:.3} ms");
+            }
         }
         report_slowest(&ordered, skipped);
         println!(
@@ -226,27 +270,33 @@ fn report_slowest(ordered: &[(usize, &FrameSample)], warmup: usize) {
     let count = ordered.len().min(SLOW_FRAME_COUNT);
     println!("Slowest {count} measured frames (presentation ordinal, ms):");
     for &(i, sample) in &ordered[..count] {
-        let stages = sample.rendering.buffer_stages;
-        println!(
-            "  #{}: frame {:.3} | hierarchy {:.3}, camera culling {:.3}, shadow culling {:.3}, physics {:.3}, Luau {:.3}, buffer preparation {:.3} (light/environment {:.3}, candidates {:.3}, packing {:.3}, sorting {:.3}, upload {:.3}), acquire {:.3}, submit {:.3}, present {:.3}",
-            warmup + i + 1,
-            milliseconds(sample.interval),
-            milliseconds(sample.simulation.hierarchy),
-            milliseconds(sample.rendering.camera_culling),
-            milliseconds(sample.rendering.shadow_culling),
-            milliseconds(sample.simulation.physics),
-            milliseconds(sample.simulation.luau),
-            milliseconds(sample.rendering.buffer_preparation),
-            milliseconds(stages.light_and_environment),
-            milliseconds(stages.candidates),
-            milliseconds(stages.packing),
-            milliseconds(stages.sorting),
-            milliseconds(stages.upload),
-            milliseconds(sample.acquire),
-            milliseconds(sample.presentation.submit),
-            milliseconds(sample.presentation.present),
-        );
+        report_frame(warmup + i + 1, sample);
     }
+}
+
+fn report_frame(number: usize, sample: &FrameSample) {
+    let stages = sample.rendering.buffer_stages;
+    println!(
+        "  #{number}: frame {:.3} | hierarchy {:.3}, camera culling {:.3}, shadow culling {:.3}, physics {:.3}, Luau {:.3}, buffer preparation {:.3} (light/environment {:.3}, candidates {:.3}, packing {:.3}, sorting {:.3}, upload {:.3}), acquire {:.3} (GPU {:.3}, image {:.3}, attempts {}), submit {:.3}, present {:.3}",
+        milliseconds(sample.interval),
+        milliseconds(sample.simulation.hierarchy),
+        milliseconds(sample.rendering.camera_culling),
+        milliseconds(sample.rendering.shadow_culling),
+        milliseconds(sample.simulation.physics),
+        milliseconds(sample.simulation.luau),
+        milliseconds(sample.rendering.buffer_preparation),
+        milliseconds(stages.light_and_environment),
+        milliseconds(stages.candidates),
+        milliseconds(stages.packing),
+        milliseconds(stages.sorting),
+        milliseconds(stages.upload),
+        milliseconds(sample.acquire.total()),
+        milliseconds(sample.acquire.wait.gpu),
+        milliseconds(sample.acquire.wait.image),
+        sample.acquire.attempts,
+        milliseconds(sample.presentation.submit),
+        milliseconds(sample.presentation.present),
+    );
 }
 
 fn report_gpu(report: &GpuTimestampReport, warm_frames: usize) {
@@ -290,7 +340,7 @@ mod tests {
     fn sample(interval: Duration) -> FrameSample {
         FrameSample {
             interval,
-            acquire: Duration::ZERO,
+            acquire: Acquire::default(),
             presentation: PresentationTimings::default(),
             simulation: SimulationTimings::default(),
             rendering: RenderTimings::default(),
@@ -348,6 +398,38 @@ mod tests {
             assert!(cpu_budget(&profile.warm).is_none());
         }
         Ok(())
+    }
+
+    #[test]
+    fn the_slowest_frame_of_the_warmup_is_kept_apart_from_the_first() -> Result<()> {
+        let target = NonZeroUsize::new(WARMUP_FRAMES + 1).context("positive fixture target")?;
+        let mut profile = Profile::new(target)?;
+        for number in 1..=target.get() {
+            let ms = match number {
+                1 => 3000,
+                4 => 1500,
+                61 => 2000,
+                _ => 10,
+            };
+            profile.record(sample(Duration::from_millis(ms)));
+        }
+        let (number, slowest) = profile.warmup.context("a frame of the warmup")?;
+        assert_eq!((number, slowest.interval), (4, Duration::from_millis(1500)));
+        Ok(())
+    }
+
+    #[test]
+    fn attempts_without_an_image_count_towards_the_next_frame() {
+        let mut acquire = Acquire::default();
+        for (gpu, image) in [(0, 1000), (3, 20)] {
+            acquire.add(AcquireTimings {
+                gpu: Duration::from_millis(gpu),
+                image: Duration::from_millis(image),
+            });
+        }
+        assert_eq!(acquire.attempts, 2);
+        assert_eq!(acquire.wait.gpu, Duration::from_millis(3));
+        assert_eq!(acquire.total(), Duration::from_millis(1023));
     }
 
     #[test]
