@@ -60,6 +60,16 @@ pub enum SceneError {
         value: f32,
         range: std::ops::RangeInclusive<f32>,
     },
+    #[error("invalid Water.{field}: {value} is not within {range:?}")]
+    InvalidWater {
+        field: &'static str,
+        value: f32,
+        range: std::ops::RangeInclusive<f32>,
+    },
+    #[error(
+        "water requires a finite translation, with no rotation or scale on it or its parents (entity {0:?})"
+    )]
+    WaterTransform(Entity),
     #[error("invalid audio parameter: {0}")]
     InvalidAudio(&'static str),
     #[error("invalid interaction parameter: {0}")]

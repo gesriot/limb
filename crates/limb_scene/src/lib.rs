@@ -20,6 +20,7 @@ mod scene;
 mod scene_file;
 mod script_props;
 mod terrain;
+mod water;
 
 pub use animation::{
     AnimationEvent, AnimationOverlay, AnimationPlayback, AnimationPreview, Animator,
@@ -56,6 +57,7 @@ pub use scene_file::{SceneFile, SerializedEntity};
 pub use script_props::{ScriptComponent, ScriptPropValue};
 pub use terrain::{Terrain, TerrainHit, TerrainSample};
 pub use uuid::Uuid;
+pub use water::{WAVES, Water, WaterBody, WaterSample, Wave, Waves};
 
 /// Scene files leave out a switch that is on.
 fn is_true(value: &bool) -> bool {

@@ -508,6 +508,7 @@ impl Simulation {
                 .preferred_camera()
                 .or_else(|| scene.first_render_camera_uuid()),
             accumulator_seconds: self.accumulator,
+            water_seconds: scene.water_steps(),
         })
     }
 
@@ -820,6 +821,7 @@ fn authored_snapshot(scene: SceneFile) -> SceneSnapshot {
         residents: BTreeMap::new(),
         camera: None,
         accumulator_seconds: 0.0,
+        water_seconds: 0.0,
     }
 }
 
@@ -863,6 +865,10 @@ fn prepare(
         }
     }
     let mut context = ScriptContext::new(scene);
+    // The first frame after loading shows the moment of the last one.
+    context.scene.set_water_time(snapshot.water_seconds);
+    let behind = FIXED_SECONDS - snapshot.accumulator_seconds;
+    context.scene.show_water(behind);
     context.refresh_terrain_assets(assets);
     context.physics.sync_in(&mut context.scene, assets)?;
     for (uuid, body) in snapshot.velocities {

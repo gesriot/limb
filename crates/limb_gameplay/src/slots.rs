@@ -562,6 +562,7 @@ pub(crate) mod tests {
             residents: BTreeMap::new(),
             camera: Some(entity),
             accumulator_seconds: 0.003_123_456_789_01,
+            water_seconds: 360_000.123_456_789,
         };
         Ok(GameSnapshot {
             music: None,
@@ -872,6 +873,21 @@ pub(crate) mod tests {
             .get_mut(SCENE_HOUSE)
             .expect("fixture contains a house snapshot");
         house.accumulator_seconds = 0.0;
+        for seconds in [f64::INFINITY, -1.0] {
+            let mut snapshot = snapshot.clone();
+            let house = snapshot.scenes.get_mut(SCENE_HOUSE);
+            house
+                .expect("fixture contains a house snapshot")
+                .water_seconds = seconds;
+            assert!(matches!(
+                store.save("quick", None, &snapshot),
+                Err(GameplayError::InvalidWaterTime { .. })
+            ));
+        }
+        let house = snapshot
+            .scenes
+            .get_mut(SCENE_HOUSE)
+            .expect("fixture contains a house snapshot");
         house
             .velocities
             .values_mut()

@@ -9,7 +9,7 @@ use crate::{
     ColliderComponent, ColliderShape, DayCycle, Entity, EnvironmentComponent, Equipment,
     Interactable, Interactor, Inventory, InventoryError, ItemPickup, LightComponent, MeshComponent,
     ParticleEmitter, PostProcess, Resident, RigidBodyComponent, Scene, SceneError, ScriptComponent,
-    Tag, Terrain, Transform, Waypoint,
+    Tag, Terrain, Transform, Water, Waypoint,
 };
 
 pub struct SerializeContext<'a> {
@@ -359,6 +359,16 @@ impl ComponentEntry {
         }
     }
 
+    fn water() -> Self {
+        Self {
+            deserialize: |scene, entity, value, _| {
+                scene.set_water(entity, value.clone().into_rust::<Water>()?)
+            },
+            default: |scene, entity, _| scene.set_water(entity, Water::default()),
+            ..Self::plain::<Water>("Water")
+        }
+    }
+
     fn inventory() -> Self {
         Self {
             deserialize: |scene, entity, value, _| {
@@ -446,7 +456,7 @@ impl ComponentEntry {
 }
 
 pub struct ComponentRegistry {
-    entries: [ComponentEntry; 25],
+    entries: [ComponentEntry; 26],
 }
 
 impl Default for ComponentRegistry {
@@ -465,6 +475,7 @@ impl ComponentRegistry {
                 ComponentEntry::post_process(),
                 ComponentEntry::mesh(),
                 ComponentEntry::terrain(),
+                ComponentEntry::water(),
                 ComponentEntry::plain::<LightComponent>("LightComponent"),
                 ComponentEntry::day_cycle(),
                 ComponentEntry::environment(),
@@ -778,6 +789,7 @@ mod tests {
                 "PostProcess",
                 "MeshComponent",
                 "Terrain",
+                "Water",
                 "LightComponent",
                 "DayCycle",
                 "EnvironmentComponent",
@@ -949,10 +961,11 @@ mod tests {
         )?;
         assets.insert_terrain(terrain.path.clone(), data)?;
         scene.set_terrain(terrain_src, terrain)?;
+        scene.set_water(terrain_src, Water::default())?;
         scene.propagate_transforms();
         for entry in registry.entries() {
             // The common fixture intentionally has a rotated, scaled pose.
-            let (src, dst) = if entry.type_name() == "Terrain" {
+            let (src, dst) = if matches!(entry.type_name(), "Terrain" | "Water") {
                 (terrain_src, terrain_dst)
             } else {
                 (src, dst)

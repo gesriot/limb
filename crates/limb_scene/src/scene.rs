@@ -27,7 +27,7 @@ use crate::{
     CameraComponent, Children, ComponentRegistry, DayCycle, DayCycleSample, Entity,
     EnvironmentComponent, GlobalTransform, LightComponent, MeshComponent, Parent, PostProcess,
     RenderGlobalTransform, SceneError, ScriptComponent, Tag, Terrain, Transform, TransformDirty,
-    Uuid,
+    Uuid, Water,
 };
 use render_sources::RenderSourceOrder;
 use transform_propagation::TransformQueries;
@@ -46,6 +46,7 @@ pub struct Scene {
     animation: animation::SceneAnimationScratch,
     pub(crate) prefabs: crate::prefab::Prefabs,
     particles: particles::ParticleSystem,
+    pub(crate) water: crate::water::WaterTime,
 }
 
 impl Scene {
@@ -149,10 +150,8 @@ impl Scene {
         entity: Entity,
         transform: Transform,
     ) -> Result<(), SceneError> {
-        if !crate::terrain::translation_only(transform)
-            && let Some(terrain) = self.terrain_in_subtree(entity)
-        {
-            return Err(SceneError::TerrainTransform(terrain));
+        if !crate::terrain::translation_only(transform) {
+            self.check_only_moved(entity)?;
         }
         self.set_component(entity, transform)
     }
@@ -284,9 +283,8 @@ impl Scene {
 
         if let Some(parent) = parent
             && !self.translation_only_chain(parent)
-            && let Some(terrain) = self.terrain_in_subtree(child)
         {
-            return Err(SceneError::TerrainTransform(terrain));
+            self.check_only_moved(child)?;
         }
         let old_parent = self.parent(child);
         let destination_len = match parent {
@@ -371,6 +369,12 @@ impl Scene {
     pub(crate) fn visit_terrain_components(&self, mut visit: impl FnMut(Entity, &Terrain)) {
         for (entity, terrain) in self.world.query::<(Entity, &Terrain)>().iter() {
             visit(entity, terrain);
+        }
+    }
+
+    pub(crate) fn visit_water_components(&self, mut visit: impl FnMut(Entity, &Water)) {
+        for (entity, water) in self.world.query::<(Entity, &Water)>().iter() {
+            visit(entity, water);
         }
     }
 

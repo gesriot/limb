@@ -57,6 +57,8 @@ pub enum GameplayError {
     },
     #[error("invalid fixed-step accumulator {seconds} s in scene {scene:?}")]
     InvalidAccumulator { scene: String, seconds: f64 },
+    #[error("invalid water_seconds {seconds} in scene {scene:?}")]
+    InvalidWaterTime { scene: String, seconds: f64 },
     #[error("non-finite body velocity in scene {scene:?} for entity {entity}")]
     NonFiniteVelocity { scene: String, entity: Uuid },
     #[error("save slot does not exist: {0}")]

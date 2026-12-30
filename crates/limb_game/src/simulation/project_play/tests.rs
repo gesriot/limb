@@ -735,6 +735,66 @@ fn save_and_restore_preserves_an_airborne_character() -> Result<()> {
 }
 
 #[test]
+fn waves_run_with_the_game_and_go_on_from_a_slot() -> Result<()> {
+    let mut f = Fixture::new()?;
+    let mut scene = Scene::new();
+    let water = tagged(&mut scene, "Lake")?;
+    scene.set_water(water, limb_scene::Water::default())?;
+    let mut sim = f.simulation(scene);
+    let height = |sim: &Simulation| sim.scene().water_at(1.0, 2.0).map(|at| at.height);
+    // The frames are shorter than a fixed step, and the water moves in each.
+    let frame = Duration::from_millis(7);
+    for index in 1..=100 {
+        let before = sim.scene().water_time();
+        sim.tick(frame, &f.assets)?;
+        if index > 3 {
+            let moved = sim.scene().water_time() - before;
+            assert!((moved - 0.007).abs() < 1e-9, "frame {index}: {moved}");
+        }
+    }
+    // One step behind the frames, like the poses of moving bodies.
+    let time = sim.scene().water_time();
+    assert!((time - (0.7 - FIXED_SECONDS)).abs() < 1e-9, "{time}");
+
+    sim.apply_game_command(&save("lake"), &mut f.assets)?;
+    let surface = height(&sim);
+    for _ in 0..10 {
+        sim.tick(frame, &f.assets)?;
+    }
+    let later = (sim.scene().water_time(), height(&sim));
+    assert_ne!(later.1, surface);
+
+    sim.tick_paused();
+    sim.presentation_mut().paused = true;
+    for _ in 0..5 {
+        sim.tick(frame, &f.assets)?;
+    }
+    assert_eq!((sim.scene().water_time(), height(&sim)), later);
+    sim.presentation_mut().paused = false;
+
+    sim.apply_game_command(&load("lake"), &mut f.assets)?;
+    assert_eq!((sim.scene().water_time(), height(&sim)), (time, surface));
+    for _ in 0..10 {
+        sim.tick(frame, &f.assets)?;
+    }
+    assert_eq!((sim.scene().water_time(), height(&sim)), later);
+
+    // The time is not in the scene, and slots from before water have none.
+    let path = f.slots.join("slot-lake.ron");
+    let slot = fs::read_to_string(&path)?;
+    assert_eq!(slot.matches("water_seconds").count(), 1);
+    let old = slot
+        .lines()
+        .filter(|line| !line.contains("water_seconds"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    fs::write(&path, old)?;
+    sim.apply_game_command(&load("lake"), &mut f.assets)?;
+    assert_eq!(sim.scene().water_time(), 0.0);
+    Ok(())
+}
+
+#[test]
 fn scripts_switch_components_off_and_a_slot_keeps_them_off() -> Result<()> {
     use limb_scene::{CharacterController, Interactable};
 

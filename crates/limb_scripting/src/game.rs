@@ -384,6 +384,7 @@ mod tests {
                     residents: Default::default(),
                     camera: None,
                     accumulator_seconds: 0.0,
+                    water_seconds: 0.0,
                 },
             )]
             .into(),

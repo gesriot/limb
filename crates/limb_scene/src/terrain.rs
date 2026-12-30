@@ -66,17 +66,27 @@ impl Scene {
         self.set_component(entity, terrain)
     }
 
-    /// A terrain at `root` or below it. Such a branch can only be moved.
-    pub fn terrain_in_subtree(&self, root: Entity) -> Option<Entity> {
-        let mut found = None;
-        self.visit_terrain_components(|entity, _| {
+    /// A branch with terrain or water in it can only be moved.
+    pub fn check_only_moved(&self, root: Entity) -> Result<(), SceneError> {
+        let below = |entity| {
             let mut cursor = Some(entity);
             while let Some(current) = cursor {
                 if current == root {
-                    found = Some(entity);
-                    break;
+                    return true;
                 }
                 cursor = self.parent(current);
+            }
+            false
+        };
+        let mut found = Ok(());
+        self.visit_terrain_components(|entity, _| {
+            if below(entity) {
+                found = Err(SceneError::TerrainTransform(entity));
+            }
+        });
+        self.visit_water_components(|entity, _| {
+            if below(entity) {
+                found = Err(SceneError::WaterTransform(entity));
             }
         });
         found

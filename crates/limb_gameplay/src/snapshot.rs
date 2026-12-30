@@ -56,6 +56,9 @@ pub struct SceneSnapshot {
     pub residents: BTreeMap<Uuid, ResidentSave>,
     pub camera: Option<Uuid>,
     pub accumulator_seconds: f64,
+    /// How long the waves have run. Slots from before water start from zero.
+    #[serde(default)]
+    pub water_seconds: f64,
 }
 
 /// The named inventory shared by both active and inactive scenes.
@@ -138,6 +141,12 @@ impl GameSnapshot {
                 return Err(GameplayError::InvalidAccumulator {
                     scene: scene.clone(),
                     seconds: snapshot.accumulator_seconds,
+                });
+            }
+            if !snapshot.water_seconds.is_finite() || snapshot.water_seconds < 0.0 {
+                return Err(GameplayError::InvalidWaterTime {
+                    scene: scene.clone(),
+                    seconds: snapshot.water_seconds,
                 });
             }
             for (&entity, &motion) in &snapshot.characters {

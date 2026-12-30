@@ -345,7 +345,9 @@ impl Simulation {
             && !self.presentation().quit
         {
             let start = Instant::now();
-            self.scene_mut().snapshot_physics_transforms();
+            let scene = self.scene_mut();
+            scene.snapshot_physics_transforms();
+            scene.step_water(FIXED_SECONDS);
             self.timings.physics += start.elapsed();
             self.context_mut().game.clock.tick(FIXED_SECONDS);
             self.run_phase(ScriptPhase::Fixed(FIXED_DT), assets)?;
@@ -378,6 +380,8 @@ impl Simulation {
             self.accumulator %= FIXED_SECONDS;
         }
         let alpha = self.alpha();
+        // Between the same two steps as the drawn poses of moving bodies.
+        let behind = FIXED_SECONDS - self.accumulator;
         let start = Instant::now();
         let advance = if self.presentation().paused || self.presentation().quit {
             0.0
@@ -387,6 +391,7 @@ impl Simulation {
         let scene = self.scene_mut();
         scene.propagate_transforms();
         scene.update_render_transforms(alpha);
+        scene.show_water(behind);
         scene.update_animation_poses(assets.read(), advance, true);
         scene.apply_bone_attachments();
         scene.update_particles(advance);
