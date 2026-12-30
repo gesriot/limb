@@ -7,6 +7,7 @@ use super::*;
 
 mod chase;
 mod shooting;
+mod water;
 
 const BANDIT: &str = "Meadow bandit";
 const FULL: f64 = 100.0;

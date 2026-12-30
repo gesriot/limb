@@ -137,3 +137,6 @@ village-item-bow = Тисовый лук
 village-item-bow-description = Удерживайте кнопку, чтобы натянуть тетиву, и отпустите, чтобы выстрелить. Нужны стрелы.
 village-item-arrow = Стрела
 village-item-arrow-description = Прямое древко с железным наконечником. Если стрела попала не в тело, её можно подобрать.
+
+village-rebind-dive = Назначить ныряние ({ $key })
+village-swim-hint = [{ $jump }] вверх, [{ $dive }] нырнуть

@@ -11,6 +11,7 @@
     actions: (
         buttons: {
             "jump": [Key("Space")],
+            "dive": [Key("C")],
             "interact": [Key("E")],
             "attack": [Mouse(Left)],
             "block": [Mouse(Right)],

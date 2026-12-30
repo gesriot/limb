@@ -5,10 +5,10 @@ No content from a private game is used.
 
 | Art or audio | Source | License |
 |---|---|---|
-| Village and mill geometry (with the meadow fence and the haystack), palette, names, quest and translations | Original work for this example. Geometry and placements: `crates/limb_game/examples/support/village.rs`; palette: `tools/generate_village_palette.py`. | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
-| `assets/terrains/` and `assets/models/terrain_layers.glb` | Original procedural height and weight maps, tiled albedo/normal/ORM textures, and decorative brook geometry. Source: `tools/generate_village_terrain.py`; no third-party textures. | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| Village and mill geometry (with the meadow fence, the haystack, the barrel and the boat), palette, names, quest and translations | Original work for this example. Geometry and placements: `crates/limb_game/examples/support/village.rs`; palette, barrel and boat: `tools/generate_village_palette.py`. | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| `assets/terrains/` and `assets/models/terrain_layers.glb` | Original procedural height and weight maps, tiled albedo/normal/ORM textures, and the ribbon of the brook that slots from before real water still show. Source: `tools/generate_village_terrain.py`; no third-party textures. | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
 | Item prefab geometry and `assets/items/*.png` | Original work for this example. Prefabs come from `crates/limb_game/examples/support/village.rs`; PNGs use the editor's Generate Icon renderer. | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
-| `assets/models/skinned_townsfolk.glb` | Original procedural mesh, rig, animations (idle, walk, strike, block, flinch, fall, draw, shoot and cast) and cloth palettes, derived from the engine's public example pack with dedicated traveler and bandit palettes and mesh binding. The moments in `skinned_townsfolk.markers.ron` were set by hand. Source: `crates/limb_assets/tests/support/skinned_townsfolk.rs`. | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| `assets/models/skinned_townsfolk.glb` | Original procedural mesh, rig, animations (idle, walk, strike, block, flinch, fall, draw, shoot, cast and swim) and cloth palettes, derived from the engine's public example pack with dedicated traveler and bandit palettes and mesh binding. The moments in `skinned_townsfolk.markers.ron` were set by hand. Source: `crates/limb_assets/tests/support/skinned_townsfolk.rs`. | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
 | `assets/audio/` | Original synthesized door, pickup and UI sounds, well loop, swing, hit, block and fall sounds, bowstring, arrow, fire and healing sounds, and two scores. Source: `tools/generate_save_demo_audio.py`; no third-party samples or recordings. | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
 | `assets/ui/crosshair.png` | Original drawing for this example. | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
 | `fonts/` | Subsets of [Noto Sans](https://github.com/notofonts/latin-greek-cyrillic) and [Noto Sans Math](https://github.com/notofonts/math). See [font notes](fonts/README.md) and [license](fonts/OFL.txt). | SIL Open Font License 1.1 |
@@ -41,6 +41,10 @@ A bow and arrows are next to the club. Hold the left button to draw the bow and 
 go to shoot, or press the right one to lower it. Hold Q to aim a ball of fire and
 let go to throw it; R heals. Both take mana, which comes back by itself. A bandit
 archer waits in the clearing behind the mill.
+
+Follow the brook past the bridge to the mill pond. Wade in from its shore and swim:
+hold C to dive and Space to come up; at the surface Space leaps out of the water.
+A swimmer has no hands for weapons and spells.
 
 To regenerate checked-in geometry, from the repository root:
 

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Generate the original CC0 Alderbrook palette and gable mesh as a tiny GLB."""
+"""Generate the original CC0 Alderbrook palette and small meshes as a tiny GLB."""
 
 import json
+import math
 from pathlib import Path
 import struct
 
@@ -25,6 +26,77 @@ COLORS = [
     ("Lantern glass", (0.76, 0.34, 0.073)),
     ("Hay", (0.58, 0.36, 0.09)),
 ]
+
+
+def flat(faces):
+    """Vertices, normals and indices of convex faces, each with its own normal."""
+    vertices, normals, triangles = [], [], []
+    for face in faces:
+        a, b, c = face[:3]
+        u = [q - p for p, q in zip(a, b)]
+        v = [q - p for p, q in zip(a, c)]
+        normal = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
+        length = math.sqrt(sum(i * i for i in normal))
+        first = len(vertices)
+        vertices += face
+        normals += [tuple(i / length for i in normal)] * len(face)
+        for k in range(1, len(face) - 1):
+            triangles += [first, first + k, first + k + 1]
+    return vertices, normals, triangles
+
+
+def ring(radius, y, sides=14):
+    turns = [2 * math.pi * k / sides for k in range(sides)]
+    return [(radius * math.sin(turn), y, radius * math.cos(turn)) for turn in turns]
+
+
+def band(lower, upper):
+    """The faces between two rings, seen from outside."""
+    count = len(lower)
+    return [[lower[k], lower[(k + 1) % count], upper[(k + 1) % count], upper[k]]
+            for k in range(count)]
+
+
+def barrel():
+    """Staves and hoops around Y, 0.9 m high."""
+    profile = [(0.24, -0.45), (0.295, -0.22), (0.31, 0.0), (0.295, 0.22), (0.24, 0.45)]
+    rings = [ring(*point) for point in profile]
+    staves = [face for pair in zip(rings, rings[1:]) for face in band(*pair)]
+    staves += [rings[-1], rings[0][::-1]]
+    hoops = []
+    for (r0, y0), (r1, y1) in [((0.262, -0.38), (0.278, -0.32)), ((0.309, -0.14), (0.312, -0.08)),
+                               ((0.312, 0.08), (0.309, 0.14)), ((0.278, 0.32), (0.262, 0.38))]:
+        inner, outer = [ring(r0 - 0.03, y0), ring(r1 - 0.03, y1)], [ring(r0, y0), ring(r1, y1)]
+        hoops += band(*outer) + band(inner[0], outer[0]) + band(outer[1], inner[1])
+    return staves, hoops
+
+
+def boat():
+    """An open rowing boat along Z, 2.8 m long; the still water is at y = 0."""
+    # From the stern to the bow: z, half the beam, keel, height of the side.
+    stations = [(-1.4, 0.42, -0.12, 0.34), (-0.9, 0.56, -0.22, 0.30), (0.0, 0.62, -0.25, 0.27),
+                (0.7, 0.50, -0.22, 0.31), (1.15, 0.26, -0.13, 0.37), (1.4, 0.03, 0.06, 0.43)]
+    floor, board = 0.07, 0.045
+    skin, lining, rims = [], [], []
+    for z, half, keel, top in stations:
+        chine, low = half * 0.78, keel + (top - keel) * 0.3
+        skin.append([(-half, top, z), (-chine, low, z), (0, keel, z), (chine, low, z),
+                     (half, top, z)])
+        near = max(half - board, 0.01)
+        bottom = min(max(floor, keel + board), top)
+        lining.append([(-near, top, z), (-near * 0.86, bottom, z), (near * 0.86, bottom, z),
+                       (near, top, z)])
+    hull = []
+    for a, b in zip(skin, skin[1:]):
+        hull += [[a[k], a[k + 1], b[k + 1], b[k]] for k in range(4)]
+    hull += [skin[0][::-1], skin[-1]]
+    inside = []
+    for a, b in zip(lining, lining[1:]):
+        inside += [[a[k], b[k], b[k + 1], a[k + 1]] for k in range(3)]
+    inside += [lining[0], lining[-1][::-1]]
+    for (a, b), (c, d) in zip(zip(skin, skin[1:]), zip(lining, lining[1:])):
+        rims += [[a[0], b[0], d[0], c[0]], [c[3], d[3], b[4], a[4]]]
+    return hull, inside + rims
 
 
 def make_palette():
@@ -64,6 +136,9 @@ def make_palette():
         list(range(6)),
     )
 
+    staves, hoops = [mesh(*flat(faces)) for faces in barrel()]
+    hull, lining = [mesh(*flat(faces)) for faces in boat()]
+
     def material(name, rgb):
         result = {
             "name": name,
@@ -80,7 +155,7 @@ def make_palette():
         return result
 
     doc = {
-        "asset": {"version": "2.0", "generator": "Alderbrook CC0 palette and gable"},
+        "asset": {"version": "2.0", "generator": "Alderbrook CC0 palette and meshes"},
         "extensionsUsed": ["KHR_materials_emissive_strength"],
         "scene": 0,
         "scenes": [{"nodes": [0, 1]}],
@@ -90,6 +165,12 @@ def make_palette():
                 {**swatch, "material": i} for i in range(len(COLORS))
             ]},
             {"name": "Gable", "primitives": [{**gable, "material": 3}]},
+            {"name": "Barrel", "primitives": [
+                {**staves, "material": 2}, {**hoops, "material": 5},
+            ]},
+            {"name": "Boat", "primitives": [
+                {**hull, "material": 4}, {**lining, "material": 2},
+            ]},
         ],
         "materials": [material(name, rgb) for name, rgb in COLORS],
         "buffers": [{"byteLength": len(binary)}],

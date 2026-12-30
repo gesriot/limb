@@ -35,7 +35,7 @@ local function key(action)
 end
 
 local actions = {
-    "jump", "interact", "attack", "block", "fire", "heal", "menu", "journal", "inventory", "advance_hour",
+    "jump", "interact", "attack", "block", "fire", "heal", "dive", "menu", "journal", "inventory", "advance_hour",
 }
 -- Said below the row of the action, where the player has just clicked.
 local function warn_shared_keys(panel, action)
@@ -79,6 +79,10 @@ local function hud(ui)
     ))
     counters:text(Loc.t("village-magic-hud", { fire = key("fire"), heal = key("heal") }))
     weapon(ui, counters)
+    local player = Scene.find_by_name("Player")
+    if player and player:is_swimming() then
+        counters:text(Loc.t("village-swim-hint", { jump = key("jump"), dive = key("dive") }))
+    end
     counters:text(Loc.t("village-reputation", { reputation = State.get("village.reputation") }))
     local unread = Journal.unread()
     counters:text(Loc.t(
@@ -171,7 +175,7 @@ end
 -- keeps its height, and the new key appears where the player looks.
 local function bindings(panel)
     local waiting = Settings.rebinding()
-    for _, action in ipairs({ "jump", "interact", "attack", "block", "fire", "heal" }) do
+    for _, action in ipairs({ "jump", "interact", "attack", "block", "fire", "heal", "dive" }) do
         local label = if waiting == action
             then Loc.t("village-rebind-prompt")
             else Loc.t("village-rebind-" .. action, { key = key(action) })

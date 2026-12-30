@@ -3,7 +3,7 @@
 use std::{f32::consts::FRAC_1_SQRT_2, path::Path};
 
 use anyhow::{Context, Result};
-use glam::{Quat, Vec3, Vec4};
+use glam::{Quat, Vec2, Vec3, Vec4};
 use limb_assets::{AssetServer, GltfModel, Handle};
 use limb_core::{AudioAttenuation, AudioBus};
 use limb_scene::{
@@ -11,8 +11,9 @@ use limb_scene::{
     CharacterController, ColliderComponent, ColliderShape, ColorGrading, ComponentRegistry,
     DayCycle, Entity, Equipment, EquippedItem, Fog, Interactable, Interactor, Inventory,
     ItemPickup, ItemStack, LightComponent, LightKind, MeshComponent, ParticleBlend,
-    ParticleEmitter, PostProcess, Resident, Scene, SceneFile, ScriptComponent, ScriptPropValue,
-    SerializeContext, Tag, Terrain, Transform, Uuid, Waypoint,
+    ParticleEmitter, PostProcess, Resident, RigidBodyComponent, RigidBodyKind, Scene, SceneFile,
+    ScriptComponent, ScriptPropValue, SerializeContext, Tag, Terrain, Transform, Uuid, Water,
+    Waypoint,
 };
 
 #[path = "chase_camera.rs"]
@@ -22,7 +23,8 @@ pub(crate) const STREET: &str = "scenes/village.ron";
 pub(crate) const MILL: &str = "scenes/mill.ron";
 const KIT: &str = "models/palette.glb";
 const TERRAIN: &str = "terrains/alderbrook.terrain.ron";
-const TERRAIN_MODELS: &str = "models/terrain_layers.glb";
+/// The calm level of the brook and the pond; their banks are at 0.
+const WATER_LEVEL: f32 = -0.25;
 const TOWNSFOLK: &str = "models/skinned_townsfolk.glb";
 
 #[derive(Clone, Copy)]
@@ -32,7 +34,7 @@ enum Mat {
     Plaster,
     Tile,
     Slate,
-    Water,
+    Glass,
     Brass,
     Linen,
     Foliage,
@@ -1091,6 +1093,116 @@ impl<'a> Builder<'a> {
             .set_waypoint(entity, Waypoint { name: name.into() })?)
     }
 
+    /// Water between two edges along X and two along Z.
+    fn water(&mut self, name: &str, x: [f32; 2], z: [f32; 2], water: Water) -> Result<()> {
+        let middle = Vec3::new((x[0] + x[1]) * 0.5, WATER_LEVEL, (z[0] + z[1]) * 0.5);
+        let entity = self.entity(name, middle)?;
+        let size = Vec2::new(x[1] - x[0], z[1] - z[0]);
+        Ok(self.scene.set_water(entity, Water { size, ..water })?)
+    }
+
+    /// The pond below the bridge and what floats on it, the rest of the brook,
+    /// and the well: all that came with real water.
+    fn pond(&mut self) -> Result<()> {
+        let pond = Water {
+            depth: 3.0,
+            flow: Vec2::ZERO,
+            ..brook()
+        };
+        self.water("Mill pond", [0.0, 17.0], [17.0, 39.0], pond)?;
+        self.water("River below the pond", [4.5, 10.5], [39.0, 45.0], brook())?;
+        self.water("River to the south", [1.5, 8.0], [45.0, 69.0], brook())?;
+
+        for (x, z, along_x) in [
+            (0.0, 0.55, true),
+            (0.0, -0.55, true),
+            (0.55, 0.0, false),
+            (-0.55, 0.0, false),
+        ] {
+            let size = if along_x {
+                [1.27, 0.60, 0.17]
+            } else {
+                [0.17, 0.60, 0.93]
+            };
+            self.trim("Well wall", [WELL.x + x, WELL.y, WELL.z + z], size, Stone)?;
+        }
+        self.trim(
+            "Well bottom",
+            [WELL.x, 0.03, WELL.z],
+            [0.95, 0.06, 0.95],
+            Slate,
+        )?;
+
+        let barrel = self.shape(
+            "Floating barrel",
+            &format!("{KIT}#mesh2.0"),
+            Vec3::new(5.6, WATER_LEVEL, 29.5),
+            Vec3::ONE,
+            Oak,
+            false,
+        )?;
+        // It lies in the water.
+        self.rotate(
+            barrel,
+            Quat::from_xyzw(0.0, 0.0, FRAC_1_SQRT_2, FRAC_1_SQRT_2),
+        )?;
+        self.scene.set_rigid_body(
+            barrel,
+            RigidBodyComponent {
+                kind: RigidBodyKind::Dynamic,
+                mass: 120.0,
+                ..Default::default()
+            },
+        )?;
+        self.solid(
+            barrel,
+            // Off the flat sides of a box a swimmer does not slide under it.
+            ColliderShape::Cuboid {
+                half_extents: Vec3::new(0.28, 0.45, 0.28),
+            },
+        )?;
+        let hoops = format!("{KIT}#mesh2.1");
+        let hoops = self.shape("Barrel hoops", &hoops, Vec3::ZERO, Vec3::ONE, Slate, false)?;
+        self.scene.set_parent(hoops, Some(barrel))?;
+
+        let boat = self.shape(
+            "Moored boat",
+            &format!("{KIT}#mesh3.0"),
+            Vec3::new(10.8, WATER_LEVEL, 25.4),
+            Vec3::ONE,
+            Tile,
+            false,
+        )?;
+        // A twelfth of a turn from +Z.
+        self.rotate(boat, Quat::from_xyzw(0.0, 0.258_819_04, 0.0, 0.965_925_8))?;
+        self.scene
+            .set_script(boat, ScriptComponent::new("scripts/boat.luau"))?;
+        self.scene.set_rigid_body(
+            boat,
+            RigidBodyComponent {
+                kind: RigidBodyKind::KinematicPositionBased,
+                ..Default::default()
+            },
+        )?;
+        self.solid(
+            boat,
+            ColliderShape::Cuboid {
+                half_extents: Vec3::new(0.5, 0.2, 1.3),
+            },
+        )?;
+        let lining = format!("{KIT}#mesh3.1");
+        let lining = self.shape("Boat lining", &lining, Vec3::ZERO, Vec3::ONE, Oak, false)?;
+        self.scene.set_parent(lining, Some(boat))?;
+        for (z, width) in [(-0.75, 1.0), (0.25, 1.02)] {
+            let bench = self.trim("Boat bench", [0.0, 0.19, z], [width, 0.04, 0.24], Oak)?;
+            self.scene.set_parent(bench, Some(boat))?;
+        }
+        for (x, z, size) in [(2.0, 19.5, 1.2), (15.0, 20.5, 1.05), (14.0, 37.5, 1.3)] {
+            self.tree(x, z, size)?;
+        }
+        Ok(())
+    }
+
     fn waterwheel(&mut self) -> Result<()> {
         let wheel = self.entity("Working waterwheel", Vec3::new(3.43, 1.11, -2.73))?;
         self.scene
@@ -1146,6 +1258,26 @@ impl<'a> Builder<'a> {
     }
 }
 
+/// The middle of the well.
+const WELL: Vec3 = Vec3::new(-4.18, 0.30, -0.42);
+
+/// The waves are the same in all of the brook and in the pond: where one water
+/// ends, the next one goes on.
+fn brook() -> Water {
+    Water {
+        depth: 1.0,
+        color: Vec3::new(0.02, 0.075, 0.065),
+        clarity: 4.0,
+        wave_height: 0.08,
+        wave_length: 4.0,
+        wave_direction: 160.0,
+        ripples: 0.45,
+        foam: 0.3,
+        flow: Vec2::new(0.0, 0.6),
+        ..Default::default()
+    }
+}
+
 fn street_day_cycle() -> DayCycle {
     let mut cycle = DayCycle::default();
     // At the authored camera exposure the stock moon is barely enough
@@ -1178,21 +1310,9 @@ fn street(assets: &AssetServer, townsfolk: Handle<GltfModel>) -> Result<SceneFil
         Stone,
     )?;
     b.trim("Mill square", [0.35, 0.012, 1.4], [6.45, 0.012, 2.2], Stone)?;
-    b.shape(
-        "River",
-        &format!("{TERRAIN_MODELS}#mesh1.0"),
-        Vec3::ZERO,
-        Vec3::ONE,
-        Water,
-        false,
-    )?;
-    for (i, z) in [-8.0, -6.4, -4.5, -2.55, -0.7, 2.4, 4.55, 7.1]
-        .into_iter()
-        .enumerate()
-    {
-        let x = if i % 2 == 0 { 7.28 } else { 8.19 };
-        b.trim("River glint", [x, 0.041, z], [0.45, 0.018, 0.043], Teal)?;
-    }
+    b.water("River", [4.0, 14.0], [-69.0, 17.0], brook())?;
+    // Eight glints of the painted river that was here had UUIDs of their own.
+    b.next += 8;
     for i in 0..12 {
         b.block(
             "Bridge timber",
@@ -1220,17 +1340,31 @@ fn street(assets: &AssetServer, townsfolk: Handle<GltfModel>) -> Result<SceneFil
     b.cottage("East cottage", 4.9, -5.65, 3.0, Tile)?;
     b.cottage("Orchard cottage", -6.2, 3.45, 3.2, Tile)?;
     b.waterwheel()?;
-    let well = b.block(
-        "Village well",
-        [-4.18, 0.30, -0.42],
-        [1.27, 0.60, 1.27],
-        Stone,
+    // Only the shape to run into; what one sees of the well is added below.
+    let well = b.entity("Village well", WELL)?;
+    b.scene.set_transform(
+        well,
+        Transform {
+            position: WELL,
+            scale: Vec3::new(1.27, 0.60, 1.27),
+            ..Default::default()
+        },
     )?;
-    b.trim(
-        "Well water",
-        [-4.18, 0.626, -0.42],
-        [1.03, 0.052, 1.03],
-        Water,
+    b.scene.set_collider(well, ColliderComponent::default())?;
+    let well_water = b.entity("Well water", WELL.with_y(0.46))?;
+    b.scene.set_water(
+        well_water,
+        Water {
+            size: Vec2::splat(0.95),
+            depth: 0.4,
+            color: Vec3::new(0.01, 0.035, 0.04),
+            clarity: 0.5,
+            wave_height: 0.01,
+            wave_length: 1.0,
+            ripples: 0.2,
+            foam: 0.0,
+            ..Default::default()
+        },
     )?;
     b.scene.set_audio_source(
         well,
@@ -1347,6 +1481,7 @@ fn street(assets: &AssetServer, townsfolk: Handle<GltfModel>) -> Result<SceneFil
     // Not the place of the miller, who may still stand there.
     b.place("well_side", -4.5, 0.75)?;
     b.archer(townsfolk)?;
+    b.pond()?;
     b.file()
 }
 
@@ -1435,7 +1570,7 @@ fn mill(assets: &AssetServer, townsfolk: Handle<GltfModel>) -> Result<SceneFile>
         "Mill glass",
         [-1.57, 2.06, -5.565],
         [0.95, 0.88, 0.03],
-        Water,
+        Glass,
     )?;
     for i in 0..4 {
         b.trim(
@@ -1645,7 +1780,6 @@ fn heal_glow_prefab(assets: &AssetServer) -> Result<SceneFile> {
 pub(crate) fn build(root: &Path) -> Result<[(&'static str, SceneFile); 23]> {
     let mut assets = AssetServer::with_root(root)?;
     assets.load_gltf_scene(&KIT.parse()?)?;
-    assets.load_gltf_scene(&TERRAIN_MODELS.parse()?)?;
     let townsfolk = assets.load_gltf_model(&TOWNSFOLK.parse()?)?;
     Ok([
         (STREET, street(&assets, townsfolk)?),

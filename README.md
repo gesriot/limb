@@ -611,8 +611,8 @@ terrain. Overlapping terrains resolve by ascending entity UUID. Raycasts and wal
 heightfield collider. Run `limb_runtime --check` to validate the maps
 and layer materials.
 
-Alderbrook uses a 513×513 terrain with a flat village center, hills and
-a brook bank. Its CC0 asset generation commands are in the
+Alderbrook uses a 513×513 terrain with a flat village center, hills, a
+brook and a pond. Its CC0 asset generation commands are in the
 [village credits](examples/village/CREDITS.md). For native 1080p test
 settings and reporting, see [BENCHMARKS.md](BENCHMARKS.md).
 
@@ -661,6 +661,13 @@ below the surface. A jump at the surface reaches a bank of half a meter. Place
 a boat in `on_late_update`: there `height_at` is the surface that this frame
 shows. Of several waters over each other scripts get the highest one. Raycasts
 and sphere casts pass through water.
+
+In Alderbrook the brook is a ford, and below the bridge it runs through the mill
+pond, 2.5 m deep. **C** dives and **Space** comes up, or leaps out at the surface;
+both are in **Escape** next to the other bindings. A swimmer cannot strike, shoot
+or cast. How fast one wades, swims and dives is in `movement.luau`; `boat.luau`
+keeps the boat on the waves. Start a new game to see the pond: old slots keep
+their saved scene snapshots with the painted brook.
 
 ### Items and inventories
 

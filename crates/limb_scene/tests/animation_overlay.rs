@@ -187,8 +187,8 @@ fn an_unknown_bone_or_clip_is_an_error_and_keeps_the_current_overlay() -> Result
         Err(SceneError::UnknownAnimationBone { bone, .. }) if bone == "tail"
     ));
     assert!(matches!(
-        walker.scene.play_overlay(entity, "swim", &AnimationOverlay::default()),
-        Err(SceneError::UnknownAnimationClip { name, .. }) if name == "swim"
+        walker.scene.play_overlay(entity, "fly", &AnimationOverlay::default()),
+        Err(SceneError::UnknownAnimationClip { name, .. }) if name == "fly"
     ));
     let overlay = walker.scene.animation_overlay(entity);
     assert_eq!(overlay.context("the first overlay")?.name, "idle");

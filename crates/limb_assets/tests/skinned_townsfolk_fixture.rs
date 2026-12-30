@@ -80,6 +80,7 @@ fn shipped_townsfolk_matches_generator_and_covers_each_bone() -> Result<()> {
         ("draw", 4),
         ("shoot", 5),
         ("cast", 4),
+        ("swim", 5),
     ];
     assert_eq!(animations.len(), expected.len());
     for (clip, (name, keys)) in animations.into_iter().zip(expected) {
@@ -95,7 +96,7 @@ fn shipped_townsfolk_matches_generator_and_covers_each_bone() -> Result<()> {
             assert!(times.windows(2).all(|pair| pair[0] < pair[1]));
             let rotations = match reader.read_outputs() {
                 Some(ReadOutputs::Rotations(rotations)) => rotations,
-                Some(ReadOutputs::Translations(shift)) if name == "death" => {
+                Some(ReadOutputs::Translations(shift)) if ["death", "swim"].contains(&name) => {
                     assert_eq!(shift.len(), times.len());
                     continue;
                 }

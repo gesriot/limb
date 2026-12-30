@@ -61,6 +61,11 @@ def brook_width(z):
     return 1.34 * (1 - smooth(55, 69, abs(z)))
 
 
+def pond_distance(x, z):
+    # Below the bridge, away from every route: 0 in the middle, 1 on the shore.
+    return math.hypot((x - 8.5) / 8, (z - 28) / 10.5)
+
+
 def terrain_sample(x, z):
     d = abs(x - brook_x(z))
     radius = brook_width(z)
@@ -88,15 +93,15 @@ def terrain_sample(x, z):
     )
     valley = smooth(radius + 0.6, radius + 8.4, d) if radius > 0 else 1.0
     valley += (1 - valley) * smooth(62, 70, abs(z))
+    r = pond_distance(x, z)
+    valley *= smooth(0.85, 1.7, r)
     height = outer * (hill + rolling) * valley - wet * 0.92 * smooth(0, 1, radius)
+    height += (-2.75 - height) * (1 - smooth(0.25, 1, r))
 
-    silt = wet * 0.92
-    sand = (
-        (1 - silt)
-        * (1 - smooth(radius + 0.04, radius + 0.96, d))
-        * smooth(0.0, 0.67, radius)
-        * (0.53 + 0.17 * math.cos(z * 0.36 + x * 0.6))
-    )
+    silt = max(wet, 1 - smooth(0.6, 0.9, r)) * 0.92
+    bank = (1 - smooth(radius + 0.04, radius + 0.96, d)) * smooth(0.0, 0.67, radius)
+    bank = max(bank, 1 - smooth(0.92, 1.08, r))
+    sand = (1 - silt) * bank * (0.53 + 0.17 * math.cos(z * 0.36 + x * 0.6))
     rock = (1 - silt - sand) * smooth(4.0, 10.0, height + rolling * 1.85) * 0.86
     weights = [max(0.0, 1 - silt - sand - rock), sand, rock, silt]
     scaled = [255 * w / sum(weights) for w in weights]

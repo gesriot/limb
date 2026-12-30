@@ -91,16 +91,12 @@
             uuid: "00000000-0000-0000-0000-000000008103",
             parent: None,
             components: {
-                "MeshComponent": {
-                    "material": "models/palette.glb#mat6",
-                    "mesh": "models/terrain_layers.glb#mesh1.0",
-                },
                 "Tag": "River",
                 "Transform": {
                     "position": [
-                        0.0,
-                        0.0,
-                        0.0,
+                        9.0,
+                        -0.25,
+                        -26.0,
                     ],
                     "rotation": [
                         0.0,
@@ -114,237 +110,27 @@
                         1.0,
                     ],
                 },
-            },
-        ),
-        (
-            uuid: "00000000-0000-0000-0000-000000008104",
-            parent: None,
-            components: {
-                "MeshComponent": {
-                    "material": "models/palette.glb#mat11",
-                    "mesh": "builtin://cube",
-                },
-                "Tag": "River glint",
-                "Transform": {
-                    "position": [
-                        7.28,
-                        0.041,
-                        -8.0,
+                "Water": {
+                    "clarity": 4.0,
+                    "color": [
+                        0.02,
+                        0.075,
+                        0.065,
                     ],
-                    "rotation": [
+                    "depth": 1.0,
+                    "flow": [
                         0.0,
-                        0.0,
-                        0.0,
-                        1.0,
+                        0.6,
                     ],
-                    "scale": [
-                        0.45,
-                        0.018,
-                        0.043,
+                    "foam": 0.3,
+                    "ripples": 0.45,
+                    "size": [
+                        10.0,
+                        86.0,
                     ],
-                },
-            },
-        ),
-        (
-            uuid: "00000000-0000-0000-0000-000000008105",
-            parent: None,
-            components: {
-                "MeshComponent": {
-                    "material": "models/palette.glb#mat11",
-                    "mesh": "builtin://cube",
-                },
-                "Tag": "River glint",
-                "Transform": {
-                    "position": [
-                        8.19,
-                        0.041,
-                        -6.4,
-                    ],
-                    "rotation": [
-                        0.0,
-                        0.0,
-                        0.0,
-                        1.0,
-                    ],
-                    "scale": [
-                        0.45,
-                        0.018,
-                        0.043,
-                    ],
-                },
-            },
-        ),
-        (
-            uuid: "00000000-0000-0000-0000-000000008106",
-            parent: None,
-            components: {
-                "MeshComponent": {
-                    "material": "models/palette.glb#mat11",
-                    "mesh": "builtin://cube",
-                },
-                "Tag": "River glint",
-                "Transform": {
-                    "position": [
-                        7.28,
-                        0.041,
-                        -4.5,
-                    ],
-                    "rotation": [
-                        0.0,
-                        0.0,
-                        0.0,
-                        1.0,
-                    ],
-                    "scale": [
-                        0.45,
-                        0.018,
-                        0.043,
-                    ],
-                },
-            },
-        ),
-        (
-            uuid: "00000000-0000-0000-0000-000000008107",
-            parent: None,
-            components: {
-                "MeshComponent": {
-                    "material": "models/palette.glb#mat11",
-                    "mesh": "builtin://cube",
-                },
-                "Tag": "River glint",
-                "Transform": {
-                    "position": [
-                        8.19,
-                        0.041,
-                        -2.55,
-                    ],
-                    "rotation": [
-                        0.0,
-                        0.0,
-                        0.0,
-                        1.0,
-                    ],
-                    "scale": [
-                        0.45,
-                        0.018,
-                        0.043,
-                    ],
-                },
-            },
-        ),
-        (
-            uuid: "00000000-0000-0000-0000-000000008108",
-            parent: None,
-            components: {
-                "MeshComponent": {
-                    "material": "models/palette.glb#mat11",
-                    "mesh": "builtin://cube",
-                },
-                "Tag": "River glint",
-                "Transform": {
-                    "position": [
-                        7.28,
-                        0.041,
-                        -0.7,
-                    ],
-                    "rotation": [
-                        0.0,
-                        0.0,
-                        0.0,
-                        1.0,
-                    ],
-                    "scale": [
-                        0.45,
-                        0.018,
-                        0.043,
-                    ],
-                },
-            },
-        ),
-        (
-            uuid: "00000000-0000-0000-0000-000000008109",
-            parent: None,
-            components: {
-                "MeshComponent": {
-                    "material": "models/palette.glb#mat11",
-                    "mesh": "builtin://cube",
-                },
-                "Tag": "River glint",
-                "Transform": {
-                    "position": [
-                        8.19,
-                        0.041,
-                        2.4,
-                    ],
-                    "rotation": [
-                        0.0,
-                        0.0,
-                        0.0,
-                        1.0,
-                    ],
-                    "scale": [
-                        0.45,
-                        0.018,
-                        0.043,
-                    ],
-                },
-            },
-        ),
-        (
-            uuid: "00000000-0000-0000-0000-00000000810a",
-            parent: None,
-            components: {
-                "MeshComponent": {
-                    "material": "models/palette.glb#mat11",
-                    "mesh": "builtin://cube",
-                },
-                "Tag": "River glint",
-                "Transform": {
-                    "position": [
-                        7.28,
-                        0.041,
-                        4.55,
-                    ],
-                    "rotation": [
-                        0.0,
-                        0.0,
-                        0.0,
-                        1.0,
-                    ],
-                    "scale": [
-                        0.45,
-                        0.018,
-                        0.043,
-                    ],
-                },
-            },
-        ),
-        (
-            uuid: "00000000-0000-0000-0000-00000000810b",
-            parent: None,
-            components: {
-                "MeshComponent": {
-                    "material": "models/palette.glb#mat11",
-                    "mesh": "builtin://cube",
-                },
-                "Tag": "River glint",
-                "Transform": {
-                    "position": [
-                        8.19,
-                        0.041,
-                        7.1,
-                    ],
-                    "rotation": [
-                        0.0,
-                        0.0,
-                        0.0,
-                        1.0,
-                    ],
-                    "scale": [
-                        0.45,
-                        0.018,
-                        0.043,
-                    ],
+                    "wave_direction": 160.0,
+                    "wave_height": 0.08,
+                    "wave_length": 4.0,
                 },
             },
         ),
@@ -4270,10 +4056,6 @@
                         "kind": "Cuboid",
                     },
                 },
-                "MeshComponent": {
-                    "material": "models/palette.glb#mat1",
-                    "mesh": "builtin://cube",
-                },
                 "Tag": "Village well",
                 "Transform": {
                     "position": [
@@ -4299,15 +4081,11 @@
             uuid: "00000000-0000-0000-0000-000000008181",
             parent: None,
             components: {
-                "MeshComponent": {
-                    "material": "models/palette.glb#mat6",
-                    "mesh": "builtin://cube",
-                },
                 "Tag": "Well water",
                 "Transform": {
                     "position": [
                         -4.18,
-                        0.626,
+                        0.46,
                         -0.42,
                     ],
                     "rotation": [
@@ -4317,10 +4095,32 @@
                         1.0,
                     ],
                     "scale": [
-                        1.03,
-                        0.052,
-                        1.03,
+                        1.0,
+                        1.0,
+                        1.0,
                     ],
+                },
+                "Water": {
+                    "clarity": 0.5,
+                    "color": [
+                        0.01,
+                        0.035,
+                        0.04,
+                    ],
+                    "depth": 0.4,
+                    "flow": [
+                        0.0,
+                        0.0,
+                    ],
+                    "foam": 0.0,
+                    "ripples": 0.2,
+                    "size": [
+                        0.95,
+                        0.95,
+                    ],
+                    "wave_direction": 0.0,
+                    "wave_height": 0.01,
+                    "wave_length": 1.0,
                 },
             },
         ),
@@ -9048,6 +8848,900 @@
                         1.0,
                         1.0,
                         1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000008211",
+            parent: None,
+            components: {
+                "Tag": "Mill pond",
+                "Transform": {
+                    "position": [
+                        8.5,
+                        -0.25,
+                        28.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+                "Water": {
+                    "clarity": 4.0,
+                    "color": [
+                        0.02,
+                        0.075,
+                        0.065,
+                    ],
+                    "depth": 3.0,
+                    "flow": [
+                        0.0,
+                        0.0,
+                    ],
+                    "foam": 0.3,
+                    "ripples": 0.45,
+                    "size": [
+                        17.0,
+                        22.0,
+                    ],
+                    "wave_direction": 160.0,
+                    "wave_height": 0.08,
+                    "wave_length": 4.0,
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000008212",
+            parent: None,
+            components: {
+                "Tag": "River below the pond",
+                "Transform": {
+                    "position": [
+                        7.5,
+                        -0.25,
+                        42.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+                "Water": {
+                    "clarity": 4.0,
+                    "color": [
+                        0.02,
+                        0.075,
+                        0.065,
+                    ],
+                    "depth": 1.0,
+                    "flow": [
+                        0.0,
+                        0.6,
+                    ],
+                    "foam": 0.3,
+                    "ripples": 0.45,
+                    "size": [
+                        6.0,
+                        6.0,
+                    ],
+                    "wave_direction": 160.0,
+                    "wave_height": 0.08,
+                    "wave_length": 4.0,
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000008213",
+            parent: None,
+            components: {
+                "Tag": "River to the south",
+                "Transform": {
+                    "position": [
+                        4.75,
+                        -0.25,
+                        57.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+                "Water": {
+                    "clarity": 4.0,
+                    "color": [
+                        0.02,
+                        0.075,
+                        0.065,
+                    ],
+                    "depth": 1.0,
+                    "flow": [
+                        0.0,
+                        0.6,
+                    ],
+                    "foam": 0.3,
+                    "ripples": 0.45,
+                    "size": [
+                        6.5,
+                        24.0,
+                    ],
+                    "wave_direction": 160.0,
+                    "wave_height": 0.08,
+                    "wave_length": 4.0,
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000008214",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat1",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Well wall",
+                "Transform": {
+                    "position": [
+                        -4.18,
+                        0.3,
+                        0.13000003,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.27,
+                        0.6,
+                        0.17,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000008215",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat1",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Well wall",
+                "Transform": {
+                    "position": [
+                        -4.18,
+                        0.3,
+                        -0.97,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.27,
+                        0.6,
+                        0.17,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000008216",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat1",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Well wall",
+                "Transform": {
+                    "position": [
+                        -3.6299999,
+                        0.3,
+                        -0.42,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.17,
+                        0.6,
+                        0.93,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000008217",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat1",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Well wall",
+                "Transform": {
+                    "position": [
+                        -4.73,
+                        0.3,
+                        -0.42,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.17,
+                        0.6,
+                        0.93,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000008218",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat5",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Well bottom",
+                "Transform": {
+                    "position": [
+                        -4.18,
+                        0.03,
+                        -0.42,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.95,
+                        0.06,
+                        0.95,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000008219",
+            parent: None,
+            components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "half_extents": [
+                            0.28,
+                            0.45,
+                            0.28,
+                        ],
+                        "kind": "Cuboid",
+                    },
+                },
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "models/palette.glb#mesh2.0",
+                },
+                "RigidBodyComponent": {
+                    "angular_damping": 0.0,
+                    "kind": {
+                        "kind": "Dynamic",
+                    },
+                    "linear_damping": 0.0,
+                    "lock_rotations": false,
+                    "mass": 120.0,
+                },
+                "Tag": "Floating barrel",
+                "Transform": {
+                    "position": [
+                        5.6,
+                        -0.25,
+                        29.5,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.70710677,
+                        0.70710677,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000821a",
+            parent: Some("00000000-0000-0000-0000-000000008219"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat5",
+                    "mesh": "models/palette.glb#mesh2.1",
+                },
+                "Tag": "Barrel hoops",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000821b",
+            parent: None,
+            components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "half_extents": [
+                            0.5,
+                            0.2,
+                            1.3,
+                        ],
+                        "kind": "Cuboid",
+                    },
+                },
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat4",
+                    "mesh": "models/palette.glb#mesh3.0",
+                },
+                "RigidBodyComponent": {
+                    "angular_damping": 0.0,
+                    "kind": {
+                        "kind": "KinematicPositionBased",
+                    },
+                    "linear_damping": 0.0,
+                    "lock_rotations": false,
+                    "mass": 1.0,
+                },
+                "ScriptComponent": {
+                    "path": "scripts/boat.luau",
+                },
+                "Tag": "Moored boat",
+                "Transform": {
+                    "position": [
+                        10.8,
+                        -0.25,
+                        25.4,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.25881904,
+                        0.0,
+                        0.9659258,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000821c",
+            parent: Some("00000000-0000-0000-0000-00000000821b"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "models/palette.glb#mesh3.1",
+                },
+                "Tag": "Boat lining",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000821d",
+            parent: Some("00000000-0000-0000-0000-00000000821b"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Boat bench",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.19,
+                        -0.75,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        0.04,
+                        0.24,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000821e",
+            parent: Some("00000000-0000-0000-0000-00000000821b"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Boat bench",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.19,
+                        0.25,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.02,
+                        0.04,
+                        0.24,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000821f",
+            parent: None,
+            components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "half_extents": [
+                            0.5,
+                            0.5,
+                            0.5,
+                        ],
+                        "kind": "Cuboid",
+                    },
+                },
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Alder trunk",
+                "Transform": {
+                    "position": [
+                        2.0,
+                        0.96000004,
+                        19.5,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.3,
+                        1.9200001,
+                        0.3,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000008220",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat9",
+                    "mesh": "builtin://sphere",
+                },
+                "Tag": "Alder crown",
+                "Transform": {
+                    "position": [
+                        1.5320001,
+                        2.1000001,
+                        19.548,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.824,
+                        2.06112,
+                        1.824,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000008221",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat10",
+                    "mesh": "builtin://sphere",
+                },
+                "Tag": "Alder crown",
+                "Transform": {
+                    "position": [
+                        2.456,
+                        2.328,
+                        19.716,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.7400001,
+                        1.9662001,
+                        1.7400001,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000008222",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat9",
+                    "mesh": "builtin://sphere",
+                },
+                "Tag": "Alder crown",
+                "Transform": {
+                    "position": [
+                        1.988,
+                        2.9280002,
+                        19.212,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.8360001,
+                        2.07468,
+                        1.8360001,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000008223",
+            parent: None,
+            components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "half_extents": [
+                            0.5,
+                            0.5,
+                            0.5,
+                        ],
+                        "kind": "Cuboid",
+                    },
+                },
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Alder trunk",
+                "Transform": {
+                    "position": [
+                        15.0,
+                        0.84,
+                        20.5,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.2625,
+                        1.68,
+                        0.2625,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000008224",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat9",
+                    "mesh": "builtin://sphere",
+                },
+                "Tag": "Alder crown",
+                "Transform": {
+                    "position": [
+                        14.5905,
+                        1.8374999,
+                        20.542,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.596,
+                        1.8034799,
+                        1.596,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000008225",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat10",
+                    "mesh": "builtin://sphere",
+                },
+                "Tag": "Alder crown",
+                "Transform": {
+                    "position": [
+                        15.399,
+                        2.037,
+                        20.689,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.5225,
+                        1.720425,
+                        1.5225,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000008226",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat9",
+                    "mesh": "builtin://sphere",
+                },
+                "Tag": "Alder crown",
+                "Transform": {
+                    "position": [
+                        14.9895,
+                        2.562,
+                        20.248,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.6064999,
+                        1.8153449,
+                        1.6064999,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000008227",
+            parent: None,
+            components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "half_extents": [
+                            0.5,
+                            0.5,
+                            0.5,
+                        ],
+                        "kind": "Cuboid",
+                    },
+                },
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Alder trunk",
+                "Transform": {
+                    "position": [
+                        14.0,
+                        1.04,
+                        37.5,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.325,
+                        2.08,
+                        0.325,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000008228",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat9",
+                    "mesh": "builtin://sphere",
+                },
+                "Tag": "Alder crown",
+                "Transform": {
+                    "position": [
+                        13.493,
+                        2.2749999,
+                        37.552,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.976,
+                        2.2328799,
+                        1.976,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000008229",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat10",
+                    "mesh": "builtin://sphere",
+                },
+                "Tag": "Alder crown",
+                "Transform": {
+                    "position": [
+                        14.494,
+                        2.522,
+                        37.734,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.885,
+                        2.13005,
+                        1.885,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000822a",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat9",
+                    "mesh": "builtin://sphere",
+                },
+                "Tag": "Alder crown",
+                "Transform": {
+                    "position": [
+                        13.987,
+                        3.172,
+                        37.188,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.9889998,
+                        2.2475698,
+                        1.9889998,
                     ],
                 },
             },

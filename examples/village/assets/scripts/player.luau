@@ -5,7 +5,7 @@ local magic = require("scripts/magic")
 local aim = require("scripts/aim")
 local back_to_ground = require("scripts/std/back_to_ground")
 
-local lowest = -20 -- meters; the bed of the brook is above -1
+local lowest = -20 -- meters; the bed of the pond is above -3
 local skill = 50 -- of 100; it changes the damage, not the chance to hit
 local guarding_pace = 0.45 -- of the walking speed
 local weakest = 0.35 -- of a full draw; less than that is not a shot
@@ -42,6 +42,18 @@ local function shoot(self, drawn)
     local dx, dy, dz = aim.direction(self.entity, self.state.move_camera, x, y, z)
     Inventory.game("player"):remove(bow.arrow, 1)
     bow.shoot(self, dx, dy, dz, drawn, skill)
+end
+
+-- Both hands are busy in the water: whatever was begun on the shore ends.
+local function swim(self)
+    local e = self.entity
+    local over = e:overlay()
+    if over and over.name ~= "hurt" then
+        e:stop_overlay()
+    end
+    self.spell = nil
+    -- A button that is still held does not raise the guard on the shore.
+    self.cancelled = true
 end
 
 local function fight(self)
@@ -150,6 +162,7 @@ return {
         back_to_ground(self, dt, lowest)
         if health() <= 0 then
             self.entity:set_move_velocity(0, 0)
+            self.entity:set_swim_velocity(0)
             aims(self, dt)
             bow.tend(self)
             magic.tend(self)
@@ -158,7 +171,11 @@ return {
         magic.regain(dt)
         -- Slots from before the character model have nobody to swing.
         if self.entity:animation() then
-            fight(self)
+            if self.entity:is_swimming() then
+                swim(self)
+            else
+                fight(self)
+            end
             bow.tend(self)
             magic.tend(self)
         end

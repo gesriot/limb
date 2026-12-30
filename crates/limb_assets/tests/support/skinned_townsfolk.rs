@@ -1129,6 +1129,79 @@ pub(super) fn skinned_townsfolk(traveler: bool) -> Result<Vec<u8>> {
         .chain(right.bent(-1, FIST, times.len())),
         None,
     );
+    // A breaststroke: the body lies in the water, tilted by 60 degrees, with
+    // the head above it. The arms pull at 0.45 s, the legs kick at 1.2 s.
+    let times = [0.0, 0.45, 0.8, 1.2, 1.6];
+    let swim = clip(
+        &mut geometry,
+        "swim",
+        &times,
+        [
+            (
+                pelvis,
+                turns([[8, 0, 0], [7, 0, 0], [7, 0, 0], [8, 0, 0], [8, 0, 0]]),
+            ),
+            (
+                spine,
+                turns([[0, 0, 0], [-1, 0, 0], [-1, 0, 0], [0, 0, 0], [0, 0, 0]]),
+            ),
+            (
+                head,
+                turns([[-5, 0, 0], [-5, 0, 0], [-5, 0, 0], [-5, 0, 0], [-5, 0, 0]]),
+            ),
+            (
+                left.arm,
+                turns([
+                    [-20, 0, 2],
+                    [-9, 0, 9],
+                    [-4, 0, 1],
+                    [-15, 0, 0],
+                    [-20, 0, 2],
+                ]),
+            ),
+            (
+                right.arm,
+                turns([
+                    [-20, 0, -2],
+                    [-9, 0, -9],
+                    [-4, 0, -1],
+                    [-15, 0, 0],
+                    [-20, 0, -2],
+                ]),
+            ),
+            (
+                left.elbow,
+                turns([[0, 0, 0], [-3, 0, 0], [-14, 0, 0], [-7, 0, 0], [0, 0, 0]]),
+            ),
+            (
+                right.elbow,
+                turns([[0, 0, 0], [-3, 0, 0], [-14, 0, 0], [-7, 0, 0], [0, 0, 0]]),
+            ),
+            (
+                left.thigh,
+                turns([[1, 0, 1], [1, 0, 1], [-4, 0, 3], [-1, 0, 5], [1, 0, 1]]),
+            ),
+            (
+                right.thigh,
+                turns([[1, 0, -1], [1, 0, -1], [-4, 0, -3], [-1, 0, -5], [1, 0, -1]]),
+            ),
+            (
+                left.shin,
+                turns([[1, 0, 0], [2, 0, 0], [12, 0, 0], [3, 0, 0], [1, 0, 0]]),
+            ),
+            (
+                right.shin,
+                turns([[1, 0, 0], [2, 0, 0], [12, 0, 0], [3, 0, 0], [1, 0, 0]]),
+            ),
+        ]
+        .into_iter()
+        .chain(left.bent(1, 1, times.len()))
+        .chain(right.bent(-1, 1, times.len())),
+        Some((
+            pelvis,
+            vec![(figure.pos(pelvis) + Vec3::new(0.0, 0.36, -0.35)).to_array(); times.len()],
+        )),
+    );
     let mut scene_nodes = vec![0, 1];
     let mut images = vec![image(&mut geometry, GUARD)?, image(&mut geometry, CITIZEN)?];
     let mut textures = vec![
@@ -1156,7 +1229,7 @@ pub(super) fn skinned_townsfolk(traveler: bool) -> Result<Vec<u8>> {
         "scene":0, "scenes":[{"nodes":scene_nodes}], "nodes":nodes,
         "skins":[{"name":"Townsfolk rig","skeleton":1,
             "joints":(1..=figure.bones.len()).collect::<Vec<_>>(), "inverseBindMatrices":inverse_bind}],
-        "animations":[idle,walk,attack,block,hurt,death,draw,shoot,cast],
+        "animations":[idle,walk,attack,block,hurt,death,draw,shoot,cast,swim],
         "images":images,
         "samplers":[{"magFilter":9728,"minFilter":9728,"wrapS":33071,"wrapT":33071}],
         "textures":textures,
