@@ -31,7 +31,7 @@ impl Editor {
             let one = about(answer, property);
             one.is_some_and(|(_, one)| !one.not && one.values.contains(value))
         };
-        if self.answer(topics).is_some_and(&asks) {
+        if self.answer(topics).is_some_and(asks) {
             return;
         }
         let first = topics.answers().find(|(_, answer)| asks(answer));
