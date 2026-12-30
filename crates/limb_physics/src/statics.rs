@@ -22,6 +22,7 @@ const ROUND: u32 = 16;
 pub struct StaticColliders {
     solids: Vec<(Uuid, BakedColliderShape, Transform)>,
     terrains: Vec<(Uuid, AssetPath, u64, Vec3)>,
+    waters: Vec<(Uuid, StillWater)>,
 }
 
 impl StaticColliders {
@@ -62,13 +63,29 @@ impl StaticColliders {
                     .push((uuid, terrain.path.clone(), revision, translation));
             }
         });
+        scene.visit_waters(|body| {
+            if let Some(uuid) = scene.uuid(body.entity) {
+                let half = body.water.size * 0.5;
+                let water = StillWater {
+                    min: body.origin.xz() - half,
+                    max: body.origin.xz() + half,
+                    level: body.origin.y,
+                    bottom: body.bottom(),
+                };
+                found.waters.push((uuid, water));
+            }
+        });
         found.solids.sort_unstable_by_key(|(uuid, ..)| *uuid);
         found.terrains.sort_unstable_by_key(|(uuid, ..)| *uuid);
+        found.waters.sort_unstable_by_key(|(uuid, ..)| *uuid);
         found
     }
 
     pub fn geometry(&self, assets: &AssetServer) -> StaticGeometry {
-        let mut geometry = StaticGeometry::default();
+        let mut geometry = StaticGeometry {
+            waters: self.waters.iter().map(|(_, water)| *water).collect(),
+            ..Default::default()
+        };
         for (_, shape, world) in &self.solids {
             geometry.add_solid(assets, *shape, *world);
         }
@@ -92,6 +109,28 @@ pub struct StaticGeometry {
     /// The triangles of each closed convex solid.
     pub convex: Vec<Range<usize>>,
     pub terrains: Vec<HeightGrid>,
+    pub waters: Vec<StillWater>,
+}
+
+/// Water without its waves, in world space.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StillWater {
+    pub min: Vec2,
+    pub max: Vec2,
+    pub level: f32,
+    /// What is below stays dry.
+    pub bottom: f32,
+}
+
+impl StillWater {
+    /// Meters of water over the feet of a character that stands at a point.
+    pub fn depth_over(&self, feet: Vec3, height: f32) -> f32 {
+        let inside = feet.xz().cmpge(self.min).all() && feet.xz().cmple(self.max).all();
+        if !inside || feet.y + height < self.bottom {
+            return 0.0;
+        }
+        (self.level - feet.y.max(self.bottom)).max(0.0)
+    }
 }
 
 impl StaticGeometry {

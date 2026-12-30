@@ -10,7 +10,8 @@ use std::{
 };
 
 use glam::{Vec2, Vec3, Vec3Swizzles};
-use limb_physics::{HeightGrid, StaticGeometry};
+use limb_physics::{HeightGrid, StaticGeometry, StillWater};
+use limb_scene::CharacterController;
 use rerecast::{
     Aabb3d, AreaType, BuildContoursFlags, CompactHeightfield, Heightfield, HeightfieldBuilder,
     PolygonNavmesh, RegionId,
@@ -51,6 +52,7 @@ pub(crate) struct Grid {
     /// The same between the cells on both sides of one.
     ledge: u16,
     walkable_up: f32,
+    walker_height: f32,
 }
 
 impl Grid {
@@ -91,6 +93,7 @@ impl Grid {
             link: step.max(up(rise) + 1),
             ledge: step.max(up(2.0 * rise) + 1),
             walkable_up: walker.max_slope_angle.cos(),
+            walker_height: walker.height,
         })
     }
 
@@ -125,6 +128,12 @@ impl Grid {
     /// The corner of a cell. It has the same coordinates for all its tiles.
     pub fn corner(&self, [x, z]: [usize; 2]) -> Vec2 {
         self.origin + Vec2::new(x as f32, z as f32) * self.cell
+    }
+
+    /// Whether the character would swim over this floor.
+    fn swims(&self, water: &StillWater, feet: Vec3) -> bool {
+        let deep = self.walker_height * CharacterController::SWIM_DEPTH;
+        water.depth_over(feet, self.walker_height) > deep
     }
 
     /// Floors of neighboring cells within this distance are connected.
@@ -257,7 +266,16 @@ fn build_tile(geometry: &StaticGeometry, grid: &Grid, solids: &[[Vec3; 3]], tile
     if triangles.is_empty() {
         return Tile::default();
     }
-    if let Some(tile) = open_tile(grid, &triangles, solids.len(), (min, max), around) {
+    let swims = triangles.iter().flatten().any(|corner| {
+        let near = |water: &&StillWater| {
+            water.min.cmple(around.1).all() && water.max.cmpge(around.0).all()
+        };
+        geometry.waters.iter().filter(near).any(|water| {
+            let at = corner.xz().clamp(water.min, water.max);
+            grid.swims(water, at.extend(corner.y).xzy())
+        })
+    });
+    if !swims && let Some(tile) = open_tile(grid, &triangles, solids.len(), (min, max), around) {
         return tile;
     }
     match cut_tile(grid, geometry, &triangles, first, min - margin) {
@@ -399,6 +417,9 @@ fn cut_tile(
     for solid in &geometry.convex {
         close_solid(&mut field, geometry, solid.clone());
     }
+    for water in &geometry.waters {
+        close_water(&mut field, grid, water);
+    }
     field.filter_ledge_spans(grid.height, grid.ledge);
     field.filter_walkable_low_height_spans(grid.height);
     let mut field = field.into_compact(grid.height, grid.link)?;
@@ -487,6 +508,30 @@ fn close_solid(field: &mut Heightfield, geometry: &StaticGeometry, solid: Range<
             while let Some(key) = next {
                 let span = field.span_mut(key);
                 if inside.contains(&(f32::from(span.max) * CELL_HEIGHT)) {
+                    span.area = AreaType::NOT_WALKABLE;
+                }
+                next = span.next;
+            }
+        }
+    }
+}
+
+/// Nobody is led to where they would have to swim.
+fn close_water(field: &mut Heightfield, grid: &Grid, water: &StillWater) {
+    let origin = Vec3::from_array(field.aabb.min.to_array());
+    let min = (water.min - origin.xz()) / field.cell_size;
+    let max = (water.max - origin.xz()) / field.cell_size;
+    let cells = |min: f32, max: f32, count: u16| {
+        min.max(0.0) as u16..(max.max(0.0).ceil() as u16).min(count)
+    };
+    for z in cells(min.y, max.y, field.height) {
+        for x in cells(min.x, max.x, field.width) {
+            let at = (Vec2::new(f32::from(x), f32::from(z)) + 0.5) * field.cell_size;
+            let mut next = field.span_key_at(x, z);
+            while let Some(key) = next {
+                let span = field.span_mut(key);
+                let floor = origin + at.extend(f32::from(span.max) * CELL_HEIGHT).xzy();
+                if grid.swims(water, floor) {
                     span.area = AreaType::NOT_WALKABLE;
                 }
                 next = span.next;

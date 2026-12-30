@@ -2,7 +2,9 @@ use anyhow::{Context, Result};
 use glam::{Quat, Vec2, Vec3, Vec3Swizzles};
 use limb_assets::AssetServer;
 use limb_physics::{PhysicsWorld, StaticColliders};
-use limb_scene::{CharacterController, ColliderComponent, ColliderShape, Entity, Scene, Transform};
+use limb_scene::{
+    CharacterController, ColliderComponent, ColliderShape, Entity, Scene, Transform, Water,
+};
 use std::sync::Arc;
 
 use crate::{Guide, NavMap, Route, Search, Walker};
@@ -103,6 +105,8 @@ impl World {
             physics.set_character_move_velocity(entity, heading.direction * 3.0);
             physics.step();
             physics.sync_out(&mut self.scene);
+            let motion = physics.character_motion(entity).context("the walker")?;
+            anyhow::ensure!(!motion.swimming, "led into deep water at {feet}");
         }
         if let Err(error) = &result {
             let feet = self.scene.world_position_now(entity);
@@ -241,6 +245,52 @@ fn a_slope_is_climbed_only_up_to_the_limit() -> Result<()> {
         } else {
             world.refuses(&map, a, b)?;
         }
+    }
+    Ok(())
+}
+
+#[test]
+fn the_way_leads_around_deep_water_and_through_a_ford() -> Result<()> {
+    let mut world = World::floor(30.0, 30.0)?;
+    let water = world.scene.spawn()?;
+    // Waves do not count, or the way would depend on the moment.
+    let put = |world: &mut World, level: f32, depth: f32| -> Result<()> {
+        let transform = Transform {
+            position: Vec3::Y * level,
+            ..Default::default()
+        };
+        world.scene.set_transform(water, transform)?;
+        let water_component = Water {
+            size: Vec2::splat(40.0),
+            depth,
+            wave_height: 0.05,
+            ..Default::default()
+        };
+        Ok(world.scene.set_water(water, water_component)?)
+    };
+    let (a, b) = (Vec3::new(-26.0, 0.0, 0.0), Vec3::new(26.0, 0.0, 3.0));
+
+    // The character of 1.8 m swims in more than 1.35 m.
+    put(&mut world, 1.45, 5.0)?;
+    let deep = world.map()?;
+    let length = world.round_trip(&deep, a, b)?;
+    // Past the corners of the square, a radius away from them.
+    let corner = Vec2::splat(20.3);
+    let best =
+        corner.x * 2.0 + a.xz().distance(Vec2::new(-corner.x, corner.y)) + b.xz().distance(corner);
+    assert!(
+        (best - 1.0..best + 3.0).contains(&length),
+        "{length}, {best}"
+    );
+    let inside = deep.place(Vec3::new(3.0, 0.0, 3.0));
+    assert!(inside.is_none(), "{inside:?}");
+
+    // Through a ford, and through a dry cellar below a pond.
+    for (level, depth) in [(1.25, 5.0), (4.0, 2.0)] {
+        put(&mut world, level, depth)?;
+        let map = world.map()?;
+        let length = world.round_trip(&map, a, b)?;
+        assert!(length < a.distance(b) + 0.5, "{length}");
     }
     Ok(())
 }
