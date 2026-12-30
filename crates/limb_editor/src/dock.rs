@@ -715,6 +715,9 @@ impl EditorDock {
             }
         }
         self.toolbar.show_dialogs(ui.ctx(), viewer.editor, action);
+        if self.toolbar.take_new_water() {
+            *viewer.viewport_drop = Some((Dropped::Water, Vec2::splat(0.5)));
+        }
         if self.toolbar.modal_open() {
             viewer.editor.finish_terrain_stroke();
             viewer.navigation.cancel();

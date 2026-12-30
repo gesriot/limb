@@ -26,6 +26,7 @@ mod particles;
 mod post_process;
 pub(crate) mod schedule;
 mod script_props;
+mod water;
 
 #[derive(Clone, Copy)]
 struct InspectorEntry {
@@ -34,7 +35,7 @@ struct InspectorEntry {
 }
 
 pub(crate) struct InspectorRegistry {
-    entries: [InspectorEntry; 25],
+    entries: [InspectorEntry; 26],
 }
 
 impl Default for InspectorRegistry {
@@ -72,6 +73,10 @@ impl Default for InspectorRegistry {
                 InspectorEntry {
                     name: "Terrain",
                     draw: draw_terrain,
+                },
+                InspectorEntry {
+                    name: "Water",
+                    draw: water::draw,
                 },
                 InspectorEntry {
                     name: "LightComponent",
@@ -261,6 +266,7 @@ enum Update {
     Resident(Resident),
     Audio(AudioSource),
     Particles(ParticleEmitter),
+    Water(limb_scene::Water),
     Animator(Animator),
     BoneAttachment(BoneAttachment),
     Collider(ColliderComponent),
@@ -391,6 +397,7 @@ fn show_entity(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<()> {
                     Update::Resident(value) => state.scene_mut().set_resident(entity, value)?,
                     Update::Audio(source) => state.scene_mut().set_audio_source(entity, source)?,
                     Update::Particles(emitter) => state.scene_mut().set_particle_emitter(entity, emitter)?,
+                    Update::Water(water) => state.scene_mut().set_water(entity, water)?,
                     Update::Animator(animator) => state.scene_mut().set_animator(entity, animator)?,
                     Update::BoneAttachment(attachment) => state.scene_mut().set_bone_attachment(entity, attachment)?,
                     Update::Body(body) => state.scene_mut().set_rigid_body(entity, body)?,
@@ -447,6 +454,10 @@ fn show_entity(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<()> {
                 }
                 if name == "Terrain" {
                     // New Terrain chooses the required asset and its grid settings.
+                    continue;
+                }
+                // It cannot lie on an object that is turned or scaled.
+                if name == "Water" && state.scene().terrain_translation(entity).is_none() {
                     continue;
                 }
                 if name == "PostProcess" && state.scene().component::<CameraComponent>(entity).is_none() {
@@ -744,14 +755,14 @@ fn draw_transform(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<Ed
         .angles(uuid, transform.rotation);
     let mut edit = Edit::default();
     let mut changed = drag_vec3(ui, "Position (m)", &mut transform.position, 0.05, &mut edit);
-    if state.scene().component::<Terrain>(entity).is_none() {
+    if state.scene().check_only_moved(entity).is_ok() {
         if drag_vec3(ui, "Rotation (°)", &mut angles, 0.5, &mut edit) {
             transform.rotation = state.inspector_session.euler.set_angles(uuid, angles);
             changed = true;
         }
         changed |= drag_vec3(ui, "Scale", &mut transform.scale, 0.01, &mut edit);
     } else {
-        ui.weak("Terrain supports translation only.");
+        ui.weak("Terrain and water can only be moved.");
     }
     if changed {
         edit.update = Some(Update::Transform(transform));

@@ -275,6 +275,7 @@ impl EditorState {
             self.editor_scene.apply_bone_attachments();
             let dt = raw_dt.min(limb_core::MAX_FRAME_DELTA).as_secs_f32();
             self.editor_scene.update_particle_preview(dt);
+            self.editor_scene.update_water_preview(dt.into());
             Ok(SimulationTimings {
                 hierarchy: start.elapsed(),
                 ..Default::default()

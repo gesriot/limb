@@ -4,7 +4,7 @@ use egui::{Align2, Button, Color32, Rect, Sense, Ui, vec2};
 use limb_assets::AssetPath;
 use limb_scene::{
     AudioSource, CameraComponent, CharacterController, Entity, LightComponent, MeshComponent,
-    Scene, ScriptComponent, Tag, Terrain, Uuid, Waypoint,
+    Scene, ScriptComponent, Tag, Terrain, Uuid, Water, Waypoint,
 };
 
 use crate::{
@@ -480,6 +480,10 @@ fn entity_icon(scene: &Scene, entity: Entity) -> (&'static str, Color32) {
             "🗺",
             [140, 200, 120],
         )
+    })
+    .or_else(|| {
+        let water = scene.component::<Water>(entity).is_some();
+        is(water, "💧", [96, 176, 226])
     })
     .or_else(|| {
         let character = scene.component::<CharacterController>(entity).is_some();

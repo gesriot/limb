@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use anyhow::{Context, Result};
 use glam::Vec3;
 use limb_core::Aabb;
-use limb_scene::{Entity, MeshComponent, Scene, Terrain, Transform, Uuid};
+use limb_scene::{Entity, MeshComponent, Scene, Terrain, Transform, Uuid, Water};
 
 use crate::{
     gizmo::{parent_matrix, same_pose},
@@ -49,7 +49,12 @@ impl EditorState {
                     )?
                     .transformed(world)
                 });
-            let own = union(mesh, terrain);
+            // Only its surface: what is dropped there comes to the ground.
+            let water = scene.component::<Water>(entity).and_then(|water| {
+                let half = Vec3::new(water.size.x, 0.0, water.size.y) * 0.5;
+                Aabb::new(-half, half)?.transformed(world)
+            });
+            let own = union(union(mesh, terrain), water);
             bounds = union(bounds, own);
             if let Some(children) = scene.children(entity) {
                 for &child in &children.0 {

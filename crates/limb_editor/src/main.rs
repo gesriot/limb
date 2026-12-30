@@ -425,20 +425,7 @@ impl EditorWindow {
         let mesh = has_mesh_frame
             .then(|| self.renderer.pick_last_frame_hit(ray, &state.assets))
             .flatten();
-        let limit = mesh.map_or(ray.max_distance(), |(_, distance)| distance);
-        let terrain = state.scene().raycast_terrain(
-            &state.assets,
-            ray.point_at(0.0),
-            ray.direction(),
-            limit,
-            |_| true,
-        );
-        if let Some(hit) = terrain
-            && mesh.is_none_or(|(_, distance)| hit.distance < distance - 1e-5)
-        {
-            return Some((hit.entity, hit.distance));
-        }
-        mesh
+        scene_drop::ground_hit(state, ray, mesh)
     }
 
     /// No pointer events come while another program drags files over the
@@ -500,8 +487,8 @@ impl EditorWindow {
                 |frame| frame.view_projection,
             );
         let ray = PickingRay::from_viewport(view_projection, uv)?;
-        let surface = self
-            .pick_scene_hit(state, ray, frame.is_some())
+        let ground = self.pick_scene_hit(state, ray, frame.is_some());
+        let surface = scene_drop::water_or_ground_hit(state, ray, ground)
             .map(|(_, distance)| ray.point_at(distance));
         Some(camera::choose_pivot(
             self.camera.position,
@@ -712,9 +699,9 @@ impl EditorWindow {
             && frame.scene_revision == state.scene_revision()
             && let Some(ray) = PickingRay::from_viewport(frame.view_projection, uv)
         {
-            let selection = self
-                .pick_scene_hit(state, ray, true)
-                .and_then(|(entity, _)| {
+            let ground = self.pick_scene_hit(state, ray, true);
+            let selection =
+                scene_drop::water_or_ground_hit(state, ray, ground).and_then(|(entity, _)| {
                     state
                         .scene()
                         .equipment_visual_owner(entity)
@@ -735,6 +722,11 @@ impl EditorWindow {
                     }
                 }
                 (Dropped::Files(files), Some(point)) => self.dock.import_at(files, point),
+                (Dropped::Water, Some(point)) => {
+                    if let Err(error) = state.create_water(point) {
+                        tracing::error!(error = %format_args!("{error:#}"), "Could not create water");
+                    }
+                }
             }
         }
         if !interaction.game_view {
@@ -855,6 +847,7 @@ impl EditorWindow {
             let view_projection = EditorCamera::projection(aspect) * self.camera.view();
             let mut settings = self.dock.viewport_settings();
             settings.overlay = state.mode() == EditorMode::Edit;
+            settings.underwater = state.mode() != EditorMode::Edit || self.dock.preview_post();
             if let Some(triangles) = self.dock.take_navigation_triangles()
                 && let Err(error) = self.renderer.set_overlay(&self.gpu.device, &triangles)
             {

@@ -9,7 +9,9 @@ use glam::Vec3;
 use limb_assets::{AssetPath, AssetServer};
 use limb_core::Aabb;
 use limb_render::PickingRay;
-use limb_scene::{AudioSource, Entity, Scene, ScriptComponent, Tag, Transform, Uuid};
+use limb_scene::{
+    AudioSource, Entity, Scene, SceneError, ScriptComponent, Tag, Transform, Uuid, Water,
+};
 
 use crate::{
     asset_browser::AssetKind,
@@ -24,6 +26,8 @@ use crate::{
 
 /// How far from the camera an object stands when nothing is under the cursor.
 const NOTHING_HIT_M: f32 = 5.0;
+/// How far the level of new water is above the ground under it.
+const WATER_OVER_GROUND_M: f32 = 0.3;
 /// Between the objects of one drop, which stand in a row.
 const ROW_GAP_M: f32 = 0.25;
 const SCRIPT: &str = "ScriptComponent";
@@ -43,6 +47,8 @@ pub(crate) enum Dropped {
     Asset(AssetPath),
     /// Files from another program.
     Files(Vec<PathBuf>),
+    /// Create chose new water for the middle of the picture.
+    Water,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,6 +84,41 @@ impl DropAnswer {
             }
         }
     }
+}
+
+/// The nearer of a mesh and a terrain. Things stand on it, also under water.
+pub(crate) fn ground_hit(
+    state: &EditorState,
+    ray: PickingRay,
+    mesh: Option<(Entity, f32)>,
+) -> Option<(Entity, f32)> {
+    let limit = mesh.map_or(ray.max_distance(), |(_, distance)| distance);
+    let terrain = state.scene().raycast_terrain(
+        &state.assets,
+        ray.point_at(0.0),
+        ray.direction(),
+        limit,
+        |_| true,
+    );
+    if let Some(hit) = terrain
+        && mesh.is_none_or(|(_, distance)| hit.distance < distance - 1e-5)
+    {
+        return Some((hit.entity, hit.distance));
+    }
+    mesh
+}
+
+/// What a click chooses: water, if there is nothing before it.
+pub(crate) fn water_or_ground_hit(
+    state: &EditorState,
+    ray: PickingRay,
+    ground: Option<(Entity, f32)>,
+) -> Option<(Entity, f32)> {
+    let limit = ground.map_or(ray.max_distance(), |(_, distance)| distance);
+    let scene = state.scene();
+    scene
+        .raycast_water(ray.point_at(0.0), ray.direction(), limit)
+        .or(ground)
 }
 
 /// The point under the cursor: on a mesh or a terrain, on the ground, or in
@@ -224,6 +265,36 @@ impl EditorState {
     }
 
     fn create_sound(&mut self, clip: &AssetPath, point: Vec3) -> Result<()> {
+        let clip = clip.to_string();
+        let file = clip.rsplit('/').next().unwrap_or(&clip);
+        let name = file.rsplit_once('.').map_or(file, |(name, _)| name);
+        self.create_at(name, point, |scene, entity| {
+            scene.set_audio_source(
+                entity,
+                AudioSource {
+                    clip: clip.clone(),
+                    ..AudioSource::default()
+                },
+            )
+        })
+    }
+
+    /// New water a little over a point of the ground, or it would not be seen.
+    pub(crate) fn create_water(&mut self, ground: Vec3) -> Result<()> {
+        ensure!(self.mode() == EditorMode::Edit, STOP_FIRST);
+        let level = ground + Vec3::Y * WATER_OVER_GROUND_M;
+        self.create_at("Water", level, |scene, entity| {
+            scene.set_water(entity, Water::default())
+        })
+    }
+
+    /// A new object with one component, whose origin is at a point of the world.
+    fn create_at(
+        &mut self,
+        name: &str,
+        point: Vec3,
+        fill: impl FnOnce(&mut Scene, Entity) -> Result<(), SceneError>,
+    ) -> Result<()> {
         self.finish_edit()?;
         let parent = self
             .open_prefab_root()
@@ -232,7 +303,14 @@ impl EditorState {
         let uuid = Uuid::new_v4();
         let entity = self.scene_mut().spawn_with_uuid(uuid)?;
         let prepared = (|| {
-            fill_sound(self.scene_mut(), entity, parent, clip, point)?;
+            let scene = self.scene_mut();
+            scene.set_tag(entity, Tag(name.to_owned()))?;
+            fill(scene, entity)?;
+            if let Some(parent) = parent {
+                scene.set_parent(entity, Some(parent))?;
+            }
+            let from = origin(scene, entity)?;
+            move_by(scene, entity, from, point)?;
             SubtreeSnapshot::capture(self.scene(), &self.assets, &self.components, uuid)
         })();
         let subtree = match prepared {
@@ -295,32 +373,6 @@ impl EditorState {
         });
         Ok(())
     }
-}
-
-/// A new object that plays the clip, named after its file.
-fn fill_sound(
-    scene: &mut Scene,
-    entity: Entity,
-    parent: Option<Entity>,
-    clip: &AssetPath,
-    point: Vec3,
-) -> Result<()> {
-    let clip = clip.to_string();
-    let file = clip.rsplit('/').next().unwrap_or(&clip);
-    let name = file.rsplit_once('.').map_or(file, |(name, _)| name);
-    scene.set_tag(entity, Tag(name.to_owned()))?;
-    scene.set_audio_source(
-        entity,
-        AudioSource {
-            clip: clip.clone(),
-            ..AudioSource::default()
-        },
-    )?;
-    if let Some(parent) = parent {
-        scene.set_parent(entity, Some(parent))?;
-    }
-    let from = origin(scene, entity)?;
-    move_by(scene, entity, from, point)
 }
 
 /// Stand an object on a point: the middle of its bottom comes there.

@@ -329,14 +329,13 @@ impl ViewportGizmo {
     }
 }
 
-/// A terrain cannot be rotated or scaled, on its own or with a parent.
+/// Terrain and water cannot be rotated or scaled, on their own or with a parent.
 fn move_only(editor: &EditorState) -> bool {
     let scene = editor.scene();
     editor.selection_ids().any(|id| {
         scene
             .entity_by_uuid(id)
-            .and_then(|entity| scene.terrain_in_subtree(entity))
-            .is_some()
+            .is_some_and(|entity| scene.check_only_moved(entity).is_err())
     })
 }
 

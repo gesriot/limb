@@ -172,7 +172,7 @@ fn draw_picture(
     }
 }
 
-fn row(ui: &mut Ui, label: &str, draw: impl FnOnce(&mut Ui, egui::Vec2)) {
+pub(super) fn row(ui: &mut Ui, label: &str, draw: impl FnOnce(&mut Ui, egui::Vec2)) {
     ui.horizontal(|ui| {
         field_label(ui, label);
         let size = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
@@ -180,7 +180,7 @@ fn row(ui: &mut Ui, label: &str, draw: impl FnOnce(&mut Ui, egui::Vec2)) {
     });
 }
 
-fn number(
+pub(super) fn number(
     ui: &mut Ui,
     label: &str,
     value: &mut f32,

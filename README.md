@@ -616,6 +616,26 @@ a brook bank. Its CC0 asset generation commands are in the
 [village credits](examples/village/CREDITS.md). For native 1080p test
 settings and reporting, see [BENCHMARKS.md](BENCHMARKS.md).
 
+### Water
+
+**Create → Water** lays a rectangle of water a little over the ground in the
+middle of the viewport. The height of the entity is the level of calm water;
+like terrain it can be moved but not rotated or scaled. `depth` says how far
+the water reaches down, so a cellar below a pond stays dry. Shores need no
+work: the terrain that rises out of the water makes them.
+
+`clarity` is how many meters one sees through the water, `color` is what deep
+water looks like, and `foam` is the width of the foam along the shore.
+`wave_height` and `wave_length` shape the waves, `wave_direction` is where they
+go (0° is -Z, 90° is +X), and `flow` carries the ripples along. Waves are a
+formula of the world position: two waters side by side with the same waves have
+no seam. They stand still in Edit; **Preview Waves** in the Inspector lets them
+run without changing the scene.
+
+Dropped models and **End** go to the bottom, not to the surface. With **View →
+Post-processing** on, the camera sees the water color when it is under water.
+Waves stop with a paused game, and a slot keeps their time.
+
 ### Items and inventories
 
 In **Asset Browser**, create an item and edit its texts, icon, world prefab,

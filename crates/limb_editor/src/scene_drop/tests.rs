@@ -348,3 +348,46 @@ fn hierarchy_rows_take_scripts_and_the_question_defaults_to_cancel() -> Result<(
     assert_eq!(script(state)?.as_deref(), Some("door.luau"));
     Ok(())
 }
+
+#[test]
+fn a_click_finds_water_but_things_go_to_its_bottom() -> Result<()> {
+    let mut fixture = Fixture::new()?;
+    let state = &mut fixture.state;
+    state.create_entity(None, Some(Primitive::Cube))?;
+    let cube = state.resolve(state.selected.context("a cube")?)?;
+    state.create_water(Vec3::new(2.0, 1.0, 0.0))?;
+    let uuid = state.selected.context("new water is selected")?;
+    let water = state.resolve(uuid)?;
+    let level = 1.0 + WATER_OVER_GROUND_M;
+    let sample = state.scene().water_at(2.0, 0.0).context("water")?;
+    assert!((sample.height - level).abs() <= Water::default().wave_height * 0.5);
+
+    let eye = Vec3::new(2.0, 6.0, 0.0);
+    let view = Mat4::look_to_rh(eye, Vec3::NEG_Y, Vec3::Z);
+    let projection = Mat4::perspective_rh(1.0, 1.0, 0.1, 100.0);
+    let ray = PickingRay::from_viewport(projection * view, Vec2::splat(0.5)).context("a ray")?;
+    let to_level = eye.y - 0.1 - sample.height;
+    // A mesh before the water, one behind it, and none at all.
+    let before = Some((cube, to_level - 0.5));
+    let behind = Some((cube, to_level + 2.0));
+    assert_eq!(water_or_ground_hit(state, ray, before), before);
+    for ground in [behind, None] {
+        let (entity, distance) = water_or_ground_hit(state, ray, ground).context("water")?;
+        assert_eq!(entity, water);
+        assert!((distance - to_level).abs() < 0.01, "{distance}");
+        assert_eq!(ground_hit(state, ray, ground), ground);
+    }
+    // The frame around the selection is as wide as the water.
+    let bounds = state.selected_bounds()?.context("bounds of the water")?;
+    assert_eq!((bounds.max() - bounds.min()).x, Water::default().size.x);
+    assert_eq!(bounds.min().y, level);
+
+    // Water cannot lie on a turned parent, and nothing is left of the attempt.
+    let mut fixture = Fixture::new()?;
+    let root = fixture.open_prefab()?;
+    let count = fixture.state.scene().entity_count();
+    assert!(fixture.state.create_water(Vec3::ZERO).is_err());
+    assert_eq!(fixture.state.scene().entity_count(), count);
+    assert_eq!(fixture.state.selected.unwrap_or(root), root);
+    Ok(())
+}

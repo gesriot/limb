@@ -34,6 +34,7 @@ pub(crate) struct Toolbar {
     pub(crate) import: ImportDialog,
     recent_projects: Vec<RecentProject>,
     leaving: Option<LeaveStep>,
+    new_water: bool,
     opened_scene: bool,
 }
 
@@ -69,6 +70,8 @@ pub(crate) enum Action {
     CreateItemPrefab,
     CreateEntity(Option<Primitive>),
     CreateTerrain,
+    /// It lies on what is in the middle of Viewport.
+    CreateWater,
     NewFile(NewFile),
     /// The object has another script already.
     ReplaceScript {
@@ -123,6 +126,10 @@ impl Toolbar {
 
     pub(crate) fn set_recent_projects(&mut self, projects: Vec<RecentProject>) {
         self.recent_projects = projects;
+    }
+
+    pub(crate) fn take_new_water(&mut self) -> bool {
+        std::mem::take(&mut self.new_water)
     }
 
     pub(crate) fn take_leaving(&mut self) -> Option<LeaveStep> {
@@ -512,6 +519,10 @@ impl Toolbar {
                 });
                 Ok(())
             }
+            Action::CreateWater => {
+                self.new_water = true;
+                Ok(())
+            }
             Action::CreatePrefab(entity) => {
                 state.finish_edit()?;
                 self.dialog = Some(Dialog::CreatePrefab {
@@ -663,6 +674,9 @@ fn create_menu(ui: &mut Ui, state: &EditorState, action: &mut Option<Action>) {
     ui.separator();
     if menu_item(ui, edit, "Terrain…", None) {
         *action = Some(Action::CreateTerrain);
+    }
+    if menu_item(ui, edit, "Water", None) {
+        *action = Some(Action::CreateWater);
     }
 }
 
