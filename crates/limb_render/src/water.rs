@@ -61,6 +61,10 @@ const SWAP_HALVES: i32 = 1 << 7;
 /// Meters of one cell of the noise in each layer of ripples, and its turn from
 /// the direction of the waves in degrees. The last one is for the foam.
 const RIPPLES: [[f64; 2]; 4] = [[1.9, 28.0], [0.71, -41.0], [0.27, 75.0], [0.45, 180.0]];
+/// Exposed light that an eye under water sees at the least, blue as at night.
+/// The eye gets used to the dark: a swimmer still tells the surface from the
+/// bottom.
+const LEAST_LIGHT: Vec3 = Vec3::new(0.2, 0.35, 0.45);
 /// Texels along a side of the tiled noise of the ripples, and its cells.
 const NOISE_SIZE: u32 = 256;
 const NOISE_CELLS: u32 = 32;
@@ -256,7 +260,7 @@ impl WaterRender {
         }
         if underwater && let Some(shown) = self.around_eye() {
             let water = shown.body.water;
-            let color = water.color * (sky + sun);
+            let color = water.color * (sky + sun).max(LEAST_LIGHT);
             frame.fill_with_water(color, visible_density(water.clarity), -shown.eye_above);
         }
     }

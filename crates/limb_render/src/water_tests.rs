@@ -337,11 +337,12 @@ fn an_eye_under_water_sees_only_as_far_as_it_is_clear() -> Result<()> {
             "{far}: {left}, {right}"
         );
         assert!(far.z > far.x + 40.0, "{far}");
-        // At night it is dark, and it is so in every direction.
+        // At night it is dark in every direction, but it is not all black.
         let night = pool.draw(eye, look, NIGHT, msaa)?;
         for (day, night) in day.pixels().zip(night.pixels()) {
             let light = |pixel: &image::Rgba<u8>| pixel.0[..3].iter().max().copied();
-            assert!(light(night) < Some(30) && light(day) > Some(60));
+            assert!(light(night) < Some(40) && light(day) > Some(60));
+            assert!(light(night) > Some(10), "{night:?}");
         }
     }
     // Straight up the sky is there, but dimmer than from the air.
