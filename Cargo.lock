@@ -2120,6 +2120,7 @@ name = "limb_game"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "egui",
  "glam 0.32.1",
  "limb_assets",
  "limb_audio",
@@ -2127,11 +2128,13 @@ dependencies = [
  "limb_gameplay",
  "limb_localization",
  "limb_navigation",
+ "limb_package",
  "limb_physics",
  "limb_project",
  "limb_scene",
  "limb_scripting",
  "limb_ui",
+ "limb_ui_egui",
  "tempfile",
  "thiserror 2.0.21",
  "tracing",

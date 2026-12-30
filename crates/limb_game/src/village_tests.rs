@@ -201,7 +201,7 @@ fn village_pauses_when_the_player_leaves_and_names_a_key_with_two_actions() -> R
     run.click("pause", "bind_jump")?;
     run.tick()?;
     let waiting = rows(&run);
-    assert!(waiting[jump].starts_with("Press a key"), "{waiting:?}");
+    assert_eq!(waiting[jump], "waiting_jump");
     assert_eq!(waiting[jump + 1], "waiting_interact");
     assert_eq!(waiting.len(), before.len());
     assert!(run.sim.capture_player_binding(ButtonBinding::Key(Key::E)));
@@ -224,6 +224,84 @@ fn village_pauses_when_the_player_leaves_and_names_a_key_with_two_actions() -> R
     assert!(run.sim.presentation().paused);
     run.click("pause", "continue")?;
     assert!(run.sim.dialogue().is_some() && !run.sim.presentation().paused);
+    Ok(())
+}
+
+/// The texts of the interface and the height of each on a screen.
+fn texts_on_screen(run: &Run, host: &mut limb_ui_egui::UiHost) -> Vec<(String, f32)> {
+    let size = egui::vec2(1280.0, 720.0);
+    let mut shapes = Vec::new();
+    // The panel scrolls to its end, and the layout comes to rest.
+    for frame in 0..20 {
+        let mut input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+            ..Default::default()
+        };
+        input
+            .events
+            .push(egui::Event::PointerMoved((size / 2.0).to_pos2()));
+        if frame < 9 {
+            input.events.push(egui::Event::MouseWheel {
+                phase: egui::TouchPhase::Move,
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, -600.0),
+                modifiers: egui::Modifiers::NONE,
+            });
+        }
+        let model = &run.sim.presentation().model;
+        let mut output = host.run(input, model, 1.0, true).output;
+        output.textures_delta.clear();
+        shapes = output.shapes;
+    }
+    shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(text) => Some((
+                text.galley.text().to_owned(),
+                text.visual_bounding_rect().center().y,
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn village_menu_rows_stay_in_place_while_one_waits_for_a_key() -> Result<()> {
+    for (language, row, prompt) in [
+        ("en", "Rebind ", "Press a key"),
+        ("ru", "Назначить ", "Клавиша или кнопка"),
+    ] {
+        let project = Project::open(root())?;
+        let slots = tempfile::tempdir()?;
+        let store = SlotStore::new(slots.path().into(), project.id().into());
+        let mut run = Run::open(&project, store)?;
+        let mut settings = PlayerSettings::load_at(&project, slots.path().join("settings.ron"));
+        settings.set_language(language)?;
+        run.sim.presentation_mut().set_player_settings(settings);
+        run.tap(Key::Escape)?;
+        let mut host = limb_ui_egui::UiHost::new(project.assets_root());
+        let (theme, fonts, _) = limb_localization::load_theme(project.root());
+        host.configure(&theme, &fonts);
+
+        // R heals too, so there is a warning below both rows.
+        run.click("pause", "bind_fire")?;
+        assert!(run.sim.capture_player_binding(ButtonBinding::Key(Key::R)));
+        run.tick()?;
+        let before = texts_on_screen(&run, &mut host);
+        run.click("pause", "bind_fire")?;
+        run.tick()?;
+        let waiting = texts_on_screen(&run, &mut host);
+        assert_eq!(before.len(), waiting.len());
+        let mut prompts = 0;
+        for ((text, y), (text_waiting, y_waiting)) in before.iter().zip(&waiting) {
+            assert!((y - y_waiting).abs() < 1.5, "{text}: {y}, {y_waiting}");
+            if text != text_waiting {
+                assert!(text.starts_with(row) && text_waiting.starts_with(prompt));
+                prompts += 1;
+            }
+        }
+        assert_eq!(prompts, 1);
+    }
     Ok(())
 }
 

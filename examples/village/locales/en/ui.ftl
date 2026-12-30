@@ -15,7 +15,6 @@ village-save-failed = The game is not saved. { $reason ->
     [unreadable] The older file in this slot cannot be read.
     [backup_failed] The older file cannot be read, and its copy could not be made.
     [write_failed] The file cannot be written. Check the free space on the disk.
-    [cancelled] The place has changed. Save again.
    *[other] The reason is in the log.
 }
 village-load-failed = { $reason ->
@@ -35,7 +34,8 @@ village-name = Character name
 village-name-hint = Enter a name
 village-rebind-jump = Rebind Jump ({ $key })
 village-rebind-interact = Rebind Interact ({ $key })
-village-rebind-prompt = Press a key or a mouse button. Escape cancels.
+# As short as the names of the actions: it takes the place of one.
+village-rebind-prompt = Press a key or button (Esc cancels)
 village-reset = Restore project defaults
 village-quit = Quit
 village-unbound = Unbound

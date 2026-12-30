@@ -1,5 +1,5 @@
 //! Fights from afar: with the bow, against it, and with magic.
-use limb_scene::ItemStack;
+use limb_scene::{Interactable, ItemStack};
 
 use super::*;
 
@@ -564,6 +564,54 @@ fn village_bow_shoots_only_what_the_player_lets_go() -> Result<()> {
     assert!(run.shows("Arrows: 0"));
     run.click_mouse(MouseButton::Left)?;
     assert_eq!(run.overlay("Player")?, None, "nothing to draw the bow for");
+    run.check_player()
+}
+
+#[test]
+fn village_arrow_shot_while_its_script_is_broken_falls_when_it_works_again() -> Result<()> {
+    let copy = tempfile::tempdir()?;
+    let folder = copy.path().join("village");
+    limb_package::copy_project(&Project::open(root())?, &folder, &mut || true)?;
+    let project = Project::open(folder)?;
+    let slots = tempfile::tempdir()?;
+    let mut run = Run::open(
+        &project,
+        SlotStore::new(slots.path().into(), project.id().into()),
+    )?;
+    run.take_the_bow()?;
+    run.stand(12.0, 6.0)?;
+    let path = project.assets_root().join("scripts/arrow.luau");
+    let source = fs::read_to_string(&path)?;
+    let shoot = |run: &mut Run, source: &str| -> Result<()> {
+        fs::write(&path, source)?;
+        std::thread::sleep(Duration::from_millis(550));
+        run.shoot_at(0.55, |run| {
+            Ok(run.position("Player")? + Vec3::new(0.0, -0.9, 6.0))
+        })?;
+        for _ in 0..90 {
+            run.tick()?;
+        }
+        Ok(())
+    };
+    let lying = |run: &Run| {
+        let arrows = run.named("Arrow");
+        let ready = arrows.iter().filter(|&&arrow| {
+            let interactable = run.scene().component::<Interactable>(arrow);
+            interactable.is_some_and(|interactable| interactable.enabled)
+        });
+        (ready.count(), arrows.len())
+    };
+    shoot(&mut run, &source)?;
+    assert_eq!(lying(&run), (1, 1));
+    shoot(&mut run, "return { !")?;
+    assert_eq!(lying(&run), (1, 2));
+    shoot(&mut run, &source)?;
+    assert_eq!(lying(&run), (3, 3));
+    for arrow in run.named("Arrow") {
+        let place = run.scene().world_position_now(arrow).context("an arrow")?;
+        assert!(place.y < 0.2, "{place}");
+    }
+    assert_eq!(run.player_items("arrow"), 21);
     run.check_player()
 }
 

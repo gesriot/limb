@@ -15,7 +15,6 @@ village-save-failed = Игра не сохранена. { $reason ->
     [unreadable] Прежний файл в этой ячейке не читается.
     [backup_failed] Прежний файл не читается, и сделать его копию не удалось.
     [write_failed] Файл не записывается. Проверьте свободное место на диске.
-    [cancelled] Место действия сменилось. Сохраните ещё раз.
    *[other] Причина записана в журнале.
 }
 village-load-failed = { $reason ->
@@ -35,7 +34,8 @@ village-name = Имя персонажа
 village-name-hint = Введите имя
 village-rebind-jump = Назначить прыжок ({ $key })
 village-rebind-interact = Назначить взаимодействие ({ $key })
-village-rebind-prompt = Нажмите клавишу или кнопку мыши. Escape отменяет выбор.
+# Не длиннее названий действий: занимает место одного из них.
+village-rebind-prompt = Клавиша или кнопка (Esc: отмена)
 village-reset = Восстановить настройки проекта
 village-quit = Выйти
 village-unbound = Не назначено

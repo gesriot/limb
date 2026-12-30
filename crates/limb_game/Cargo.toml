@@ -22,6 +22,9 @@ thiserror.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+egui.workspace = true
+limb_package.workspace = true
+limb_ui_egui.workspace = true
 limb_gameplay = { workspace = true, features = ["test-reads"] }
 limb_scripting = { workspace = true, features = ["test-clock"] }
 tempfile.workspace = true

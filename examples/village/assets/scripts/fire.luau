@@ -40,4 +40,11 @@ return {
     on_update = function(self, dt)
         burst(self, projectile.fly(self, dt))
     end,
+    on_reload = function(self)
+        -- Thrown while this file had an error in it, the fire has not heard of
+        -- its flight. It goes out.
+        if not self.state.damage then
+            self.entity:destroy()
+        end
+    end,
 }

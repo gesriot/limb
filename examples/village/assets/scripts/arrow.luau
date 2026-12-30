@@ -32,6 +32,14 @@ return {
     on_update = function(self, dt)
         land(self, projectile.fly(self, dt))
     end,
+    on_reload = function(self)
+        -- Shot while this file had an error in it, the arrow has not heard of
+        -- its flight. It falls where it hangs, past the one who shot it.
+        if not self.state.damage then
+            self.state.damage = 0
+            land(self, projectile.launch(self, { 0, 0, 0 }, Scene.find_by_name("Player")))
+        end
+    end,
     on_interact = function(self, _actor)
         if Items.pick_up(self.entity, Inventory.game("player")) > 0 then
             Audio.play("audio/token.wav", "sfx")

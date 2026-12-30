@@ -167,23 +167,21 @@ local function music(self)
     end
 end
 
--- The rows stay where they are while one of them waits for a key: the panel
--- keeps its place, and the new key appears where the player looks.
+-- The rows stay where they are while one of them waits for a key: every row
+-- keeps its height, and the new key appears where the player looks.
 local function bindings(panel)
     local waiting = Settings.rebinding()
     for _, action in ipairs({ "jump", "interact", "attack", "block", "fire", "heal" }) do
-        if waiting == action then
-            panel:text(Loc.t("village-rebind-prompt"))
-        else
-            local label = Loc.t("village-rebind-" .. action, { key = key(action) })
-            if waiting ~= nil then
-                -- A name of its own: this click may be the binding itself.
-                panel:button("waiting_" .. action, label)
-            elseif button(panel, "bind_" .. action, label) then
-                Settings.rebind(action)
-            end
-            warn_shared_keys(panel, action)
+        local label = if waiting == action
+            then Loc.t("village-rebind-prompt")
+            else Loc.t("village-rebind-" .. action, { key = key(action) })
+        if waiting ~= nil then
+            -- A name of its own: this click may be the binding itself.
+            panel:button("waiting_" .. action, label)
+        elseif button(panel, "bind_" .. action, label) then
+            Settings.rebind(action)
         end
+        warn_shared_keys(panel, action)
     end
 end
 
