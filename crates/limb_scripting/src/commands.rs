@@ -36,6 +36,7 @@ pub(crate) enum PhysicsChange {
     Velocity(Vec3),
     CharacterVelocity(Vec2),
     CharacterJump(f32),
+    CharacterSwim(f32),
 }
 
 impl PhysicsChange {
@@ -43,7 +44,7 @@ impl PhysicsChange {
         match self {
             Self::Impulse(value) | Self::Velocity(value) => value.is_finite(),
             Self::CharacterVelocity(value) => value.is_finite(),
-            Self::CharacterJump(value) => value.is_finite(),
+            Self::CharacterJump(value) | Self::CharacterSwim(value) => value.is_finite(),
         }
     }
 }
@@ -81,6 +82,7 @@ impl Mutation {
             Self::Physics(PhysicsChange::Velocity(_)) => "set_linear_velocity",
             Self::Physics(PhysicsChange::CharacterVelocity(_)) => "set_move_velocity",
             Self::Physics(PhysicsChange::CharacterJump(_)) => "jump",
+            Self::Physics(PhysicsChange::CharacterSwim(_)) => "set_swim_velocity",
             Self::Enable(Switch::Character, _) => "set_character_enabled",
             Self::Enable(Switch::Interactable, _) => "set_interactable",
             Self::Destroy => "destroy",
@@ -332,6 +334,9 @@ impl CommandBuffer {
                 }
                 PhysicsChange::CharacterJump(speed) => {
                     physics.jump_character(entity, speed);
+                }
+                PhysicsChange::CharacterSwim(value) => {
+                    physics.set_character_swim_velocity(entity, value);
                 }
             }
         }

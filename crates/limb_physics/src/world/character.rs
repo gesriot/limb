@@ -1,7 +1,7 @@
 use glam::{Vec2, Vec3};
 use limb_scene::{
     CharacterController, CharacterMotion, Entity, PhysicsTeleport, PreviousTransform, Scene,
-    Transform,
+    Transform, WaterBody,
 };
 use rapier3d::{
     control::{CharacterAutostep, CharacterLength, KinematicCharacterController},
@@ -15,6 +15,19 @@ use crate::conversion::{from_vector, vector};
 /// The capsule stays this far from contacts. A fixed, small distance avoids
 /// changes in foot height when an author adjusts the capsule dimensions.
 const CONTACT_GAP: f32 = 0.01;
+/// Swimming begins in water over `CharacterController::SWIM_DEPTH` of the
+/// height and ends in shallower water than this, so that small waves do not
+/// change the state back and forth.
+const STAND_DEPTH: f32 = 0.65;
+/// The part of a swimmer at the surface that is in the water.
+const FLOAT_DEPTH: f32 = 0.85;
+/// This near to its place at the surface, a swimmer rises to it, in meters.
+const SURFACE_REACH: f32 = 0.7;
+/// A jump out of the water lifts the feet this far above the surface.
+const LEAP_HEIGHT: f32 = 0.6;
+/// How soon a swimmer takes the wanted speed, per second. It also stops a fall
+/// into the water.
+const WATER_DRAG: f32 = 12.0;
 
 pub(super) struct CharacterState {
     config: CharacterController,
@@ -91,6 +104,7 @@ impl PhysicsWorld {
             if teleport.0 {
                 state.motion.vertical_velocity = 0.0;
                 state.motion.grounded = false;
+                state.motion.swimming = false;
                 state.pending_jump = None;
             }
         } else {
@@ -141,13 +155,9 @@ impl PhysicsWorld {
             let Some(character) = self.characters.get_mut(&entity) else {
                 continue;
             };
-            let mut velocity = character.motion.vertical_velocity;
-            if let Some(speed) = character.pending_jump.take()
-                && character.motion.grounded
-            {
-                velocity = speed;
-            }
-            velocity -= character.config.gravity * dt;
+            let jump = character.pending_jump.take();
+            let water = Surrounding::new(&self.waters, character.position, character.config);
+            let velocity = vertical_step(&mut character.motion, character.config, water, jump, dt);
             let [x, z] = character.motion.horizontal_velocity;
             let desired = Vec3::new(x, velocity, z) * dt;
             if !desired.is_finite() {
@@ -173,7 +183,8 @@ impl PhysicsWorld {
                     .exclude_collider(character.collider),
             );
             let mut hit_ceiling = false;
-            let movement = controller(config).move_shape(
+            let swimming = character.motion.swimming;
+            let movement = controller(config, swimming).move_shape(
                 dt,
                 &queries,
                 shape,
@@ -218,13 +229,13 @@ impl PhysicsWorld {
             character.position = new_position;
             // Upward jumps must leave the floor even if the initial cast is
             // within the skin and reports a nearby floor contact.
-            character.motion.grounded = movement.grounded && velocity <= 0.0;
-            character.motion.vertical_velocity =
-                if character.motion.grounded || (velocity > 0.0 && hit_ceiling) {
-                    0.0
-                } else {
-                    velocity
-                };
+            let landed = movement.grounded && velocity <= 0.0;
+            character.motion.grounded = landed && !swimming;
+            character.motion.vertical_velocity = if landed || (velocity > 0.0 && hit_ceiling) {
+                0.0
+            } else {
+                velocity
+            };
 
             let magnitude = config.push_force * dt / self.character_pushes.len().max(1) as f32;
             for &(handle, direction) in &self.character_pushes {
@@ -269,12 +280,28 @@ impl PhysicsWorld {
         true
     }
 
-    /// Request one jump at the next fixed boundary; ignored while airborne.
+    /// Set the vertical velocity target of a swimmer in m/s. It persists until
+    /// changed and has no effect out of the water. At zero a swimmer keeps its
+    /// depth, except that near the surface it rises to it.
+    pub fn set_character_swim_velocity(&mut self, entity: Entity, velocity: f32) -> bool {
+        let Some(state) = self.characters.get_mut(&entity) else {
+            return false;
+        };
+        if !velocity.is_finite() {
+            return false;
+        }
+        state.motion.swim_velocity = velocity;
+        true
+    }
+
+    /// Request one jump at the next fixed boundary, from the ground or from the
+    /// surface of deep water; ignored while airborne and under water.
     pub fn jump_character(&mut self, entity: Entity, speed: f32) -> bool {
         let Some(state) = self.characters.get_mut(&entity) else {
             return false;
         };
-        if !speed.is_finite() || speed <= 0.0 || !state.motion.grounded {
+        let can_jump = state.motion.grounded || state.motion.swimming;
+        if !speed.is_finite() || speed <= 0.0 || !can_jump {
             return false;
         }
         state.pending_jump = Some(speed);
@@ -297,6 +324,83 @@ impl PhysicsWorld {
     }
 }
 
+/// The water around a character.
+#[derive(Clone, Copy)]
+struct Surrounding {
+    /// Meters over the feet.
+    depth: f32,
+    /// From the capsule up to its place at the surface.
+    below: f32,
+    /// The speed at which the surface rises.
+    rise: f32,
+}
+
+impl Surrounding {
+    fn new(waters: &[WaterBody], position: Vec3, config: CharacterController) -> Self {
+        let mut around = Self {
+            depth: 0.0,
+            below: 0.0,
+            rise: 0.0,
+        };
+        let feet = position - Vec3::Y * (config.height * 0.5);
+        for body in waters {
+            let depth = body.depth_over(feet, config.height);
+            if depth > around.depth
+                && let Some(surface) = body.sample(feet.x, feet.z)
+            {
+                around = Self {
+                    depth,
+                    below: surface.height - FLOAT_DEPTH * config.height - feet.y,
+                    rise: surface.rise,
+                };
+            }
+        }
+        around
+    }
+}
+
+/// The vertical velocity of one step; it also begins and ends the swimming.
+fn vertical_step(
+    motion: &mut CharacterMotion,
+    config: CharacterController,
+    water: Surrounding,
+    jump: Option<f32>,
+    dt: f32,
+) -> f32 {
+    let velocity = motion.vertical_velocity;
+    motion.swimming = if motion.swimming {
+        water.depth > config.height * STAND_DEPTH
+    } else {
+        // Who rises has just jumped out.
+        water.depth > config.height * CharacterController::SWIM_DEPTH && velocity <= 0.0
+    };
+    if !motion.swimming {
+        let velocity = jump.filter(|_| motion.grounded).unwrap_or(velocity);
+        // On the way out of the water, it still carries the part that is in it.
+        let carried = if velocity > 0.0 {
+            (water.depth / (config.height * FLOAT_DEPTH)).min(1.0)
+        } else {
+            0.0
+        };
+        return velocity - config.gravity * (1.0 - carried) * dt;
+    }
+    let at_surface = water.below < SURFACE_REACH;
+    if let Some(speed) = jump
+        && at_surface
+    {
+        motion.swimming = false;
+        let climb = config.height * FLOAT_DEPTH * 0.5 + LEAP_HEIGHT;
+        return speed.max((2.0 * config.gravity * climb).sqrt());
+    }
+    let to_surface = water.rise + (water.below * 4.0).clamp(-1.5, 1.5);
+    let wanted = if at_surface && motion.swim_velocity >= 0.0 {
+        to_surface
+    } else {
+        motion.swim_velocity.min(to_surface)
+    };
+    velocity + (wanted - velocity) * (1.0 - (-WATER_DRAG * dt).exp())
+}
+
 fn capsule(config: CharacterController) -> SharedShape {
     SharedShape::capsule_y(config.capsule_half_height(), config.radius)
 }
@@ -305,7 +409,7 @@ fn character_pose(position: Vec3) -> Isometry3<f32> {
     Isometry3::translation(position.x, position.y, position.z)
 }
 
-fn controller(config: CharacterController) -> KinematicCharacterController {
+fn controller(config: CharacterController, swimming: bool) -> KinematicCharacterController {
     KinematicCharacterController {
         offset: CharacterLength::Absolute(CONTACT_GAP),
         autostep: (config.step_height > 0.0).then_some(CharacterAutostep {
@@ -315,7 +419,7 @@ fn controller(config: CharacterController) -> KinematicCharacterController {
         }),
         max_slope_climb_angle: config.max_slope_angle,
         min_slope_slide_angle: config.max_slope_angle,
-        snap_to_ground: (config.snap_to_ground > 0.0)
+        snap_to_ground: (config.snap_to_ground > 0.0 && !swimming)
             .then_some(CharacterLength::Absolute(config.snap_to_ground)),
         ..Default::default()
     }

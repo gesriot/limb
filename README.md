@@ -636,6 +636,32 @@ Dropped models and **End** go to the bottom, not to the surface. With **View →
 Post-processing** on, the camera sees the water color when it is under water.
 Waves stop with a paused game, and a slot keeps their time.
 
+A Dynamic body floats if it is lighter than the water its collider pushes
+aside: a crate of 1 m weighs up to 1000 kg afloat. A crate that was left at 1 kg
+floats too, but no higher than with a quarter of it under water. Water slows
+bodies down and `flow` carries them.
+
+A `CharacterController` swims where the water is deeper than three quarters of
+its height, and wades through less. At the surface its head stays over the
+water and it follows the waves. The navigation map does not lead where the
+character would have to swim in calm water, as it is when the scene is entered.
+Scripts decide the rest:
+
+```lua
+local y = Water.height_at(x, z)            -- nil where there is no water
+local nx, ny, nz = Water.normal_at(x, z)
+entity:water_depth()                       -- meters over the feet, 0 when dry
+entity:is_swimming()
+entity:set_swim_velocity(-1.5)             -- m/s: down dives, up surfaces
+entity:jump(5)                             -- at the surface: out of the water
+```
+
+A swimmer with `set_swim_velocity(0)` keeps its depth, but floats up from right
+below the surface. A jump at the surface reaches a bank of half a meter. Place
+a boat in `on_late_update`: there `height_at` is the surface that this frame
+shows. Of several waters over each other scripts get the highest one. Raycasts
+and sphere casts pass through water.
+
 ### Items and inventories
 
 In **Asset Browser**, create an item and edit its texts, icon, world prefab,

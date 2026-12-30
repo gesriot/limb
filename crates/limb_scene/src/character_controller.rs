@@ -40,6 +40,10 @@ impl Default for CharacterController {
 }
 
 impl CharacterController {
+    /// A character swims in water over this part of its height, and can wade
+    /// through less.
+    pub const SWIM_DEPTH: f32 = 0.75;
+
     pub fn capsule_half_height(self) -> f32 {
         self.height * 0.5 - self.radius
     }
@@ -76,10 +80,21 @@ pub struct CharacterMotion {
     pub horizontal_velocity: [f32; 2],
     pub vertical_velocity: f32,
     pub grounded: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub swimming: bool,
+    /// What the script wants while swimming: down to dive, up to surface.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub swim_velocity: f32,
+}
+
+fn is_zero(value: &f32) -> bool {
+    *value == 0.0
 }
 
 impl CharacterMotion {
     pub fn is_finite(self) -> bool {
-        self.vertical_velocity.is_finite() && self.horizontal_velocity.iter().all(|v| v.is_finite())
+        self.vertical_velocity.is_finite()
+            && self.swim_velocity.is_finite()
+            && self.horizontal_velocity.iter().all(|v| v.is_finite())
     }
 }

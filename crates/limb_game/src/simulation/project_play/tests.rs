@@ -1038,6 +1038,9 @@ mod projectile;
 #[path = "tests/saves.rs"]
 mod saves;
 
+#[path = "tests/water.rs"]
+mod water;
+
 #[path = "dialogue_tests.rs"]
 mod dialogue;
 

@@ -5,7 +5,8 @@ use limb_assets::{AssetPath, AssetServer, TerrainData};
 use limb_core::{ActionMap, InputState, Key};
 use limb_physics::{PhysicsWorld, RayHit};
 use limb_scene::{
-    Entity, RenderGlobalTransform, Scene, SceneError, TerrainSample, Transform, Uuid,
+    CharacterController, Entity, RenderGlobalTransform, Scene, SceneError, TerrainSample,
+    Transform, Uuid,
 };
 use mlua::{
     AnyUserData, FromLua, Function, IntoLuaMulti, Lua, MetaMethod, MultiValue, Table, UserData,
@@ -120,6 +121,23 @@ impl ScriptContext {
                 self.terrains.push((entity, Arc::clone(data)));
             }
         });
+    }
+
+    /// Meters of water over the feet of a character or the origin of another
+    /// entity.
+    fn water_depth(&self, entity: Uuid) -> f32 {
+        let Some(entity) = self.scene.entity_by_uuid(entity) else {
+            return 0.0;
+        };
+        let Some(position) = self.scene.world_position_now(entity) else {
+            return 0.0;
+        };
+        let height = self
+            .scene
+            .component::<CharacterController>(entity)
+            .map_or(0.0, |controller| controller.height);
+        self.scene
+            .water_depth(position - Vec3::Y * (height * 0.5), height)
     }
 
     fn terrain_at(&self, x: f32, z: f32) -> Option<TerrainSample> {
@@ -316,6 +334,11 @@ impl UserData for EntityHandle {
                 )
             })
         });
+        methods.add_method("set_swim_velocity", |lua, handle, y: f32| {
+            with_context(lua, |ctx| {
+                ctx.mutate(*handle, Mutation::Physics(PhysicsChange::CharacterSwim(y)))
+            })
+        });
         for (name, switch) in [
             ("set_character_enabled", Switch::Character),
             ("set_interactable", Switch::Interactable),
@@ -332,6 +355,18 @@ impl UserData for EntityHandle {
                     .and_then(|entity| ctx.physics.character_motion(entity))
                     .is_some_and(|motion| motion.grounded))
             })
+        });
+        methods.add_method("is_swimming", |lua, handle, ()| {
+            read_context(lua, |ctx| {
+                Ok(ctx
+                    .scene
+                    .entity_by_uuid(handle.0)
+                    .and_then(|entity| ctx.physics.character_motion(entity))
+                    .is_some_and(|motion| motion.swimming))
+            })
+        });
+        methods.add_method("water_depth", |lua, handle, ()| {
+            read_context(lua, |ctx| Ok(ctx.water_depth(handle.0)))
         });
         crate::animation_api::install(methods);
         crate::message::install(methods);
@@ -469,6 +504,7 @@ pub(crate) fn install_api(lua: &Lua) -> mlua::Result<()> {
     globals.set("Input", input)?;
     globals.set("Log", log)?;
     install_terrain_api(lua)?;
+    install_water_api(lua)?;
     crate::inventory_api::install(lua)?;
     crate::interaction::install_interaction_api(lua)?;
     crate::audio_api::install_audio_api(lua)?;
@@ -500,6 +536,25 @@ fn install_terrain_api(lua: &Lua) -> mlua::Result<()> {
     )?;
     terrain.set_readonly(true);
     lua.globals().set("Terrain", terrain)
+}
+
+fn install_water_api(lua: &Lua) -> mlua::Result<()> {
+    let water = lua.create_table()?;
+    water.set(
+        "height_at",
+        lua.create_function(|lua, (x, z): (f32, f32)| {
+            read_context(lua, |ctx| Ok(ctx.scene.water_at(x, z).map(|v| v.height)))
+        })?,
+    )?;
+    water.set(
+        "normal_at",
+        lua.create_function(|lua, (x, z): (f32, f32)| {
+            let normal = read_context(lua, |ctx| Ok(ctx.scene.water_at(x, z).map(|v| v.normal)))?;
+            coordinates(lua, normal)
+        })?,
+    )?;
+    water.set_readonly(true);
+    lua.globals().set("Water", water)
 }
 
 /// The last argument of a cast: one entity to pass through, or a table

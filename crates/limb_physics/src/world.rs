@@ -4,7 +4,7 @@ use glam::Vec3;
 use limb_assets::AssetServer;
 use limb_scene::{
     BakedColliderShape, BodyOwner, CharacterController, ColliderComponent, Entity, PhysicsTeleport,
-    PreviousTransform, RigidBodyComponent, RigidBodyKind, Scene, Transform, Uuid,
+    PreviousTransform, RigidBodyComponent, RigidBodyKind, Scene, Transform, Uuid, WaterBody,
 };
 use rapier3d::{
     geometry::ContactPair,
@@ -20,8 +20,10 @@ use crate::conversion::{from_pose, from_vector, point, pose, vector};
 
 mod character;
 mod terrain;
+mod water;
 
 pub const FIXED_DT: f32 = 1.0 / 60.0;
+const GRAVITY: f32 = 9.81;
 
 #[derive(Debug, thiserror::Error)]
 pub enum PhysicsError {
@@ -63,6 +65,10 @@ struct BodyState {
     handle: RigidBodyHandle,
     config: RigidBodyComponent,
     additional_mass: f32,
+    /// What displaces water, if the body has a solid collider.
+    hull: Option<water::Hull>,
+    /// How strongly the water lifted it in the last step, in m/s².
+    lift: f32,
     seen: u64,
 }
 
@@ -114,6 +120,8 @@ pub struct PhysicsWorld {
     body_entities: HashMap<RigidBodyHandle, Entity>,
     collider_states: HashMap<Entity, ColliderState>,
     terrain_colliders: HashMap<Entity, terrain::TerrainCollider>,
+    /// At the moment of this step.
+    waters: Vec<WaterBody>,
     collider_entities: HashMap<ColliderHandle, ColliderIdentity>,
     retired_colliders: Vec<ColliderHandle>,
     warnings: HashMap<Entity, u16>,
@@ -151,6 +159,7 @@ impl PhysicsWorld {
             body_entities: HashMap::new(),
             collider_states: HashMap::new(),
             terrain_colliders: HashMap::new(),
+            waters: Vec::new(),
             collider_entities: HashMap::new(),
             retired_colliders: Vec::new(),
             warnings: HashMap::new(),
@@ -169,6 +178,8 @@ impl PhysicsWorld {
         // a legacy rigid-body or collider entry attached to that entity.
         self.sync_characters(scene);
         self.sync_terrains(scene, assets);
+        self.waters.clear();
+        scene.visit_waters(|water| self.waters.push(water));
         scene.visit_physics_bodies_mut(
             |entity, config, transform, previous, teleport, _dirty, owner| {
                 if owner == BodyOwner::Parent {
@@ -292,9 +303,12 @@ impl PhysicsWorld {
                 handle,
                 config,
                 additional_mass: 0.0,
+                hull: None,
+                lift: 0.0,
                 seen: self.epoch,
             }
         });
+        state.hull = None;
 
         let Some(body) = self.bodies.get(state.handle) else {
             return;
@@ -382,6 +396,11 @@ impl PhysicsWorld {
         let Some((shape, round_scale)) = config.shape.bake(world.scale) else {
             return Ok(());
         };
+        if !config.is_sensor
+            && let Some(state) = self.body_states.get_mut(&entity)
+        {
+            state.hull = water::Hull::new(shape, assets);
+        }
         if let BakedColliderShape::TriMesh { mesh, .. } = shape {
             if body.is_some_and(|body| body.config.kind == RigidBodyKind::Dynamic) {
                 self.warn_once(
@@ -509,6 +528,7 @@ impl PhysicsWorld {
     pub fn step(&mut self) {
         self.events.clear();
         self.event_uuids.clear();
+        self.apply_water();
         let collector = EventCollector {
             entities: &self.collider_entities,
             sink: Mutex::new(EventSink {
@@ -517,7 +537,7 @@ impl PhysicsWorld {
             }),
         };
         self.pipeline.step(
-            &vector(Vec3::new(0.0, -9.81, 0.0)),
+            &vector(Vec3::new(0.0, -GRAVITY, 0.0)),
             &self.integration,
             &mut self.islands,
             &mut self.broad_phase,
