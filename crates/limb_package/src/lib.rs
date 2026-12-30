@@ -66,6 +66,17 @@ pub enum PackageError {
         #[source]
         source: io::Error,
     },
+    #[error(
+        "{} is complete, but old files could not be removed ({source}). Delete {} yourself",
+        dunce::simplified(.path).display(),
+        dunce::simplified(.folder).display()
+    )]
+    Leftover {
+        path: PathBuf,
+        folder: PathBuf,
+        #[source]
+        source: io::Error,
+    },
     #[error("the export was stopped")]
     Stopped,
 }

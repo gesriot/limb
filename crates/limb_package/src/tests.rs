@@ -526,6 +526,40 @@ fn a_game_in_use_is_named_and_stays_playable() -> Result<()> {
 
 #[cfg(windows)]
 #[test]
+fn a_running_game_is_not_replaced() -> Result<()> {
+    use std::process::{Command, Stdio};
+
+    // A program that waits for its input and opens no files in its folder.
+    let system = std::env::var_os("SystemRoot").context("SystemRoot")?;
+    let fixture = Fixture::new()?;
+    fs::copy(
+        Path::new(&system).join("System32/findstr.exe"),
+        &fixture.runtime,
+    )?;
+    let result = fixture.package(false)?;
+    fs::write(result.join("earlier"), "works")?;
+    let mut game = Command::new(fixture.launcher(&result))
+        .arg("nothing")
+        .current_dir(&fixture.out)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()?;
+    let replaced = fixture.package(true);
+    let running = game.try_wait()?.is_none();
+    game.kill()?;
+    game.wait()?;
+    assert!(running);
+    let error = replaced.expect_err("the game runs");
+    assert!(matches!(error, PackageError::InUse { .. }), "{error}");
+    assert_eq!(fs::read_to_string(result.join("earlier"))?, "works");
+    assert_eq!(fs::read_dir(&fixture.out)?.count(), 1);
+    fixture.package(true)?;
+    assert!(!result.join("earlier").exists());
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
 fn the_mark_of_a_download_stays_out_of_the_game() -> Result<()> {
     let mark = |path: &Path| -> PathBuf {
         let mut stream = path.as_os_str().to_owned();

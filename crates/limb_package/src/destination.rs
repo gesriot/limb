@@ -139,6 +139,7 @@ impl Destination {
         let previous = staged.path().join("previous");
         let had_previous = self.check_existing(&self.path)?;
         if had_previous {
+            self.check_not_running(&self.path)?;
             fs::rename(&self.path, &previous)
                 .map_err(|error| set_aside_error(&self.path, error))?;
         }
@@ -147,6 +148,8 @@ impl Destination {
                 // Check the actual directory moved out, in case the destination
                 // changed between the previous check and the rename.
                 self.check_existing(&previous)?;
+                // From here nobody can start the old program any more.
+                self.check_not_running(&previous)?;
             }
             publish_new(&package, &self.path, self.marker_file)
         })();
@@ -161,11 +164,39 @@ impl Destination {
             return Err(failure);
         }
         let folder = staged.path().to_owned();
-        staged
-            .close()
-            .map_err(at("remove the temporary folder", &folder))
+        staged.close().map_err(|source| PackageError::Leftover {
+            path: self.path.clone(),
+            folder,
+            source,
+        })
+    }
+
+    /// Windows moves a folder while a program from it runs, and refuses only
+    /// to delete it. It does not open a running program for writing either.
+    fn check_not_running(&self, folder: &Path) -> Result<()> {
+        if !cfg!(windows) {
+            return Ok(());
+        }
+        for entry in fs::read_dir(folder).map_err(at("read", folder))? {
+            let program = entry.map_err(at("read", folder))?.path();
+            if program
+                .extension()
+                .is_some_and(|extension| extension == "exe")
+                && let Err(source) = fs::OpenOptions::new().write(true).open(&program)
+                && source.raw_os_error() == Some(SHARING_VIOLATION)
+            {
+                return Err(PackageError::InUse {
+                    path: self.path.clone(),
+                    source,
+                });
+            }
+        }
+        Ok(())
     }
 }
+
+/// The code that Windows gives for a file that somebody else has open.
+const SHARING_VIOLATION: i32 = 32;
 
 fn has_marker(folder: &Path, file: &str, marker: &str) -> Result<bool> {
     let path = folder.join(file);
@@ -176,7 +207,6 @@ fn has_marker(folder: &Path, file: &str, marker: &str) -> Result<bool> {
 
 /// Windows does not move a folder while a program in it runs or its files are open.
 fn set_aside_error(path: &Path, source: io::Error) -> PackageError {
-    const SHARING_VIOLATION: i32 = 32;
     if cfg!(windows)
         && (source.kind() == io::ErrorKind::PermissionDenied
             || source.raw_os_error() == Some(SHARING_VIOLATION))
