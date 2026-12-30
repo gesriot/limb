@@ -1,6 +1,7 @@
 //! The shared native wgpu context. No windowing or editor dependency.
 
 use std::{
+    collections::VecDeque,
     num::NonZeroU32,
     sync::{
         Arc,
@@ -116,6 +117,11 @@ impl SurfaceSize {
     }
 }
 
+/// How many frames the CPU may send ahead of the GPU. Metal does not hold it
+/// back: while the GPU spends seconds on the first frame of a large scene, the
+/// window hands out a hundred more images, and then one frame waits for them all.
+const MAX_FRAMES_IN_FLIGHT: usize = 3;
+
 /// Owns a window handle so the surface can be recreated after it is lost.
 /// The type is independent of the windowing library.
 pub struct WindowSurface<W> {
@@ -124,6 +130,8 @@ pub struct WindowSurface<W> {
     config: wgpu::SurfaceConfiguration,
     size: Option<SurfaceSize>,
     required_present_mode: Option<wgpu::PresentMode>,
+    /// Frames sent to the GPU and not yet known to be finished, oldest first.
+    in_flight: VecDeque<wgpu::SubmissionIndex>,
 }
 
 /// A single acquired surface image. Consume it with `WindowSurface::present`
@@ -304,6 +312,7 @@ impl GpuContext {
             config,
             size: None,
             required_present_mode: None,
+            in_flight: VecDeque::new(),
         };
         // Adapter and device creation can outlast the initial client rect.
         // Read the live physical extent only once the swapchain can be configured.
@@ -414,7 +423,7 @@ where
         self.acquire_impl(gpu, None)
     }
 
-    /// Acquire a frame and measure only the call to `get_current_texture`.
+    /// Acquire a frame and measure the wait for the GPU and the window system.
     /// Returns the wait even when the swapchain timed out or skipped an image.
     pub fn acquire_profiled(
         &mut self,
@@ -434,14 +443,19 @@ where
         let Some(size) = self.size else {
             return Ok(None);
         };
-        let result = if let Some(wait) = wait {
-            let start = Instant::now();
-            let result = self.surface.get_current_texture();
+        let start = Instant::now();
+        while self.in_flight.len() >= MAX_FRAMES_IN_FLIGHT {
+            gpu.device
+                .poll(wgpu::PollType::Wait {
+                    submission_index: self.in_flight.pop_front(),
+                    timeout: None,
+                })
+                .context("waiting for the GPU to finish an earlier frame")?;
+        }
+        let result = self.surface.get_current_texture();
+        if let Some(wait) = wait {
             *wait = start.elapsed();
-            result
-        } else {
-            self.surface.get_current_texture()
-        };
+        }
         let (texture, suboptimal) = match result {
             wgpu::CurrentSurfaceTexture::Success(frame) => (frame, false),
             wgpu::CurrentSurfaceTexture::Suboptimal(frame) => (frame, true),
@@ -531,14 +545,14 @@ where
         drop(view);
         if let Some(timings) = timings {
             let start = Instant::now();
-            gpu.queue.submit([command_buffer]);
+            self.in_flight.push_back(gpu.queue.submit([command_buffer]));
             let submitted = Instant::now();
             gpu.queue.present(texture);
             let present = submitted.elapsed();
             timings.submit = submitted - start;
             timings.present = present;
         } else {
-            gpu.queue.submit([command_buffer]);
+            self.in_flight.push_back(gpu.queue.submit([command_buffer]));
             gpu.queue.present(texture);
         }
         if suboptimal {

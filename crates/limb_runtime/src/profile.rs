@@ -140,7 +140,7 @@ impl Profile {
         if let Some((mean, p99)) =
             summarize_durations(self.warm.iter().map(|sample| sample.acquire))
         {
-            println!("get_current_texture wait (mean / p99): {mean:.3} / {p99:.3} ms");
+            println!("Wait for a frame to draw into (mean / p99): {mean:.3} / {p99:.3} ms");
         }
         report_slowest(&ordered, skipped);
         println!(
