@@ -56,6 +56,9 @@ use live_stats::{LiveStats, WARMUP_FRAMES};
 use profile::{Acquire, FrameSample, Profile};
 use stress::StressScene;
 
+/// No visible window waits this long for an image, whatever its pacing.
+const HIDDEN_WAIT: Duration = Duration::from_millis(500);
+
 enum GameWorld {
     Game(Box<Simulation>),
     Stress(Box<StressScene>),
@@ -393,18 +396,22 @@ impl GameWindow {
             return Ok(None);
         }
         let begin = Instant::now();
-        let acquired = if profiling || self.live_stats.is_some() {
-            let (frame, wait) = self.surface.acquire_profiled(&self.gpu)?;
-            // A frame interval can span failed attempts to acquire an image.
-            // Count their wait towards the next successful presentation too.
-            self.pending_acquire.add(wait);
-            frame
-        } else {
-            self.surface.acquire(&self.gpu)?
-        };
+        let (acquired, wait) = self.surface.acquire_profiled(&self.gpu)?;
+        // A frame interval can span failed attempts to acquire an image.
+        // Count their wait towards the next successful presentation too.
+        self.pending_acquire.add(wait);
         let Some(surface_frame) = acquired else {
             return Ok(None);
         };
+        // When another app starts over the window, macOS keeps the image back
+        // for a second, and the window learns only then that it is hidden. Let
+        // that event come first: the wait belongs to no frame of the game.
+        if cfg!(target_os = "macos")
+            && wait.image >= HIDDEN_WAIT
+            && self.pending_acquire.attempts == 1
+        {
+            return Ok(None);
+        }
         let cpu_start = self.live_stats.as_ref().map(|_| Instant::now());
         // Skip time the window spent suspended, hidden, or at zero size.
         let time = self.time.get_or_insert_with(|| Time::new(begin));
