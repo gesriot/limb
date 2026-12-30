@@ -18,6 +18,9 @@ struct Frame {
     shadow_options: vec4<u32>,
     fog_color_density: vec4<f32>,
     fog_start: vec4<f32>,
+    // The box around the ranges of all point lights.
+    lights_low: vec4<f32>,
+    lights_high: vec4<f32>,
 }
 
 
@@ -282,26 +285,42 @@ fn cascade_visibility(
     // tap crosses a texel center.
     let footprint_bias = abs(slope.x) + abs(slope.y);
     let receiver_depth = ndc.z - footprint_bias - bias_depth;
-    let reciprocal_dimensions = 1.0 / dimensions;
 
-    var visibility = 0.0;
-    for (var y = -1; y <= 1; y += 1) {
-        for (var x = -1; x <= 1; x += 1) {
-            let step = vec2<f32>(f32(x), f32(y));
-            let tap = surface_texel + step;
-            if all(tap >= vec2<f32>(0.0)) && all(tap < dimensions) {
-                // Explicit level 0 does not need implicit derivatives, so
-                // neighboring fragments may legitimately choose different layers.
-                visibility += textureSampleCompareLevel(
-                    shadow_map, shadow_sampler, tap * reciprocal_dimensions, i32(layer),
-                    clamp(receiver_depth + dot(slope, step), 0.0, 1.0),
-                );
-            } else {
-                visibility += 1.0;
-            }
-        }
+    // Nine taps, one texel apart. The four in the corners see all the texels of
+    // the nine: if they agree, the rest would change next to nothing. Only the
+    // edge of a shadow needs the other five.
+    var visibility = shadow_tap(surface_texel, vec2<f32>(-1.0, -1.0), slope, receiver_depth, layer)
+        + shadow_tap(surface_texel, vec2<f32>(1.0, -1.0), slope, receiver_depth, layer)
+        + shadow_tap(surface_texel, vec2<f32>(-1.0, 1.0), slope, receiver_depth, layer)
+        + shadow_tap(surface_texel, vec2<f32>(1.0, 1.0), slope, receiver_depth, layer);
+    if visibility < 0.001 || visibility > 3.999 {
+        return visibility / 4.0;
     }
+    visibility += shadow_tap(surface_texel, vec2<f32>(0.0, -1.0), slope, receiver_depth, layer)
+        + shadow_tap(surface_texel, vec2<f32>(-1.0, 0.0), slope, receiver_depth, layer)
+        + shadow_tap(surface_texel, vec2<f32>(0.0, 0.0), slope, receiver_depth, layer)
+        + shadow_tap(surface_texel, vec2<f32>(1.0, 0.0), slope, receiver_depth, layer)
+        + shadow_tap(surface_texel, vec2<f32>(0.0, 1.0), slope, receiver_depth, layer);
     return visibility / 9.0;
+}
+
+// The light at a step from the receiver, whose plane rises by the slope.
+fn shadow_tap(
+    surface_texel: vec2<f32>,
+    step: vec2<f32>,
+    slope: vec2<f32>,
+    receiver_depth: f32,
+    layer: u32,
+) -> f32 {
+    let tap = surface_texel + step;
+    let dimensions = vec2<f32>(textureDimensions(shadow_map, 0));
+    // Explicit level 0 does not need implicit derivatives, so
+    // neighboring fragments may legitimately choose different layers.
+    let lit = textureSampleCompareLevel(
+        shadow_map, shadow_sampler, tap / dimensions, i32(layer),
+        clamp(receiver_depth + dot(slope, step), 0.0, 1.0),
+    );
+    return select(1.0, lit, all(tap >= vec2<f32>(0.0)) && all(tap < dimensions));
 }
 
 struct DirectionalShadow {
@@ -391,6 +410,12 @@ fn directional_shadow(fragment: VertexOut, receiver_plane: vec3<f32>, unlit: boo
     return DirectionalShadow(visibility, debug_tint, debug_weight);
 }
 
+// How many point lights to look at: none where not even one of them reaches.
+fn point_lights_at(position: vec3<f32>) -> u32 {
+    let near = all(position >= frame.lights_low.xyz) && all(position <= frame.lights_high.xyz);
+    return select(0u, frame.counts.x, near);
+}
+
 fn shade(fragment: VertexOut, surface: SurfaceSample, sun_visibility: f32, unlit: bool) -> vec3<f32> {
     let base_color = surface.color.rgb;
     if unlit {
@@ -424,7 +449,8 @@ fn shade(fragment: VertexOut, surface: SurfaceSample, sun_visibility: f32, unlit
     radiance += frame.sun_illuminance.rgb * sun_visibility
         * direct_brdf(normal, view, to_sun, diffuse_color, f0, alpha2);
 
-    for (var index = 0u; index < frame.counts.x; index += 1u) {
+    let lights = point_lights_at(fragment.world_position);
+    for (var index = 0u; index < lights; index += 1u) {
         let point = points[index];
         let delta = point.position_range.xyz - fragment.world_position;
         let distance2 = dot(delta, delta);

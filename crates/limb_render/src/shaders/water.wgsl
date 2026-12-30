@@ -257,7 +257,8 @@ fn fs_water(fragment: WaterVertex) -> @location(0) vec4<f32> {
     }
     let to_sun = normalize_or_zero(-frame.sun_direction.xyz);
     var glints = frame.sun_illuminance.rgb * (sun_visibility * glint(normal, view, to_sun, alpha2));
-    for (var index = 0u; index < frame.counts.x; index += 1u) {
+    let lights = point_lights_at(frame.eye_exposure.xyz + offset);
+    for (var index = 0u; index < lights; index += 1u) {
         let point = points[index];
         let delta = point.position_range.xyz - frame.eye_exposure.xyz - offset;
         let distance2 = max(dot(delta, delta), 1e-8);

@@ -884,3 +884,55 @@ fn cube_shadow_edge_is_smooth_across_texels() -> Result<()> {
     );
     Ok(())
 }
+
+/// Where four taps of a shadow agree, the other five are left out.
+#[test]
+#[ignore = "requires a native graphics adapter, but not a display server"]
+fn four_shadow_taps_give_the_picture_of_nine() -> Result<()> {
+    let name = "four_shadow_taps_give_the_picture_of_nine";
+    let gpu = test_gpu(name)?;
+    let mut viewport = ViewportTarget::new(&gpu.device);
+    viewport.resize(&gpu.device, [SIZE * 2; 2]);
+    let assets = AssetServer::new()?;
+    let mut scene = lighting(&assets, Vec3::new(-0.8, 0.7, 0.35))?;
+    floor(&mut scene, &assets)?;
+    // Edges in every direction, thin things and round ones.
+    for (index, size) in [0.05, 0.2, 0.6, 1.0].into_iter().enumerate() {
+        let angle = index as f32 * 0.7;
+        for (mesh, x) in [("builtin://cube", -1.2), ("builtin://sphere", 1.2)] {
+            let transform = Transform {
+                position: Vec3::new(x, 0.5, index as f32 * 1.4 - 2.0),
+                rotation: Quat::from_euler(glam::EulerRot::XYZ, angle, angle, 0.3),
+                scale: Vec3::new(size, 1.0, size),
+            };
+            instance(&mut scene, &assets, mesh, transform)?;
+        }
+    }
+    scene.propagate_transforms();
+    let camera = camera(
+        Vec3::new(1.0, 3.5, 5.5),
+        Vec3::ZERO,
+        Mat4::perspective_rh(1.0, 1.0, 0.1, 50.0),
+    );
+    let mut renderer = PbrRenderer::new(&gpu.adapter, &gpu.device);
+    let draw = |renderer: &mut PbrRenderer, distance| {
+        frame(&gpu, renderer, &viewport, &scene, &assets, camera, distance)
+    };
+    let lit = draw(&mut renderer, 0.0)?;
+    let four = draw(&mut renderer, 40.0)?;
+    renderer.take_all_shadow_taps_for_test(&gpu.device);
+    let nine = draw(&mut renderer, 40.0)?;
+    save_png(name, &four)?;
+    let beyond = |a: &RgbaImage, b: &RgbaImage, most: u8| {
+        a.pixels()
+            .zip(b.pixels())
+            .filter(|(a, b)| a.0.iter().zip(b.0).any(|(a, b)| a.abs_diff(b) > most))
+            .count()
+    };
+    let shadows = beyond(&lit, &four, 30);
+    assert!(shadows > 10_000, "{shadows} pixels in shadow");
+    let (seen, large) = (beyond(&four, &nine, 2), beyond(&four, &nine, 16));
+    eprintln!("{name}: {seen} pixels differ by more than 2/255, {large} by more than 16");
+    assert!(seen < shadows / 200 && large == 0, "{seen}, {large}");
+    Ok(())
+}

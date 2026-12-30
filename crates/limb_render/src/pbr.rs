@@ -237,6 +237,9 @@ pub(crate) struct Frame {
     shadow_options: [u32; 4],
     fog_color_density: [f32; 4],
     fog_start: [f32; 4],
+    // The box around the ranges of all point lights.
+    lights_low: [f32; 4],
+    lights_high: [f32; 4],
 }
 
 impl Frame {
@@ -1282,6 +1285,19 @@ impl PbrRenderer {
         self.single_cascade_reference = enabled;
     }
 
+    /// Shaders that always take all nine taps of a shadow, to compare with.
+    #[cfg(test)]
+    pub(crate) fn take_all_shadow_taps_for_test(&mut self, device: &wgpu::Device) {
+        const SHORT_WAY: &str = "if visibility < 0.001 || visibility > 3.999 {";
+        assert!(PBR_SHADER.contains(SHORT_WAY));
+        self.shaders.pbr = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("PBR with nine shadow taps"),
+            source: wgpu::ShaderSource::Wgsl(PBR_SHADER.replace(SHORT_WAY, "if false {").into()),
+        });
+        let samples = self.pipelines.samples;
+        self.pipelines = ScenePipelines::new(device, &self.layouts, &self.shaders, samples);
+    }
+
     #[cfg(test)]
     pub(crate) fn terrain_chunk_uploads_for_test(&self) -> usize {
         self.terrain.chunk_uploads
@@ -2071,6 +2087,7 @@ fn collect_frame(
         });
     let shadow_strength = day_cycle.map_or(1.0, |sample| sample.shadow_strength);
     let count = u32::try_from(points.len()).map_err(|_| RenderError::Capacity("point lights"))?;
+    let (lights_low, lights_high) = light_reach(points);
     let exposure = 1.0 / (1.2 * settings.ev100.exp2());
     Ok(Frame {
         view_projection: camera.view_projection.to_cols_array_2d(),
@@ -2093,7 +2110,21 @@ fn collect_frame(
         shadow_options: [0; 4],
         fog_color_density: [0.0; 4],
         fog_start: [0.0; 4],
+        lights_low: lights_low.extend(0.0).to_array(),
+        lights_high: lights_high.extend(0.0).to_array(),
     })
+}
+
+/// The box around the ranges of all point lights. Most of a scene is outside,
+/// and even a loop over two of them is slow for every pixel.
+fn light_reach(points: &[PointData]) -> (Vec3, Vec3) {
+    points
+        .iter()
+        .fold((Vec3::MAX, Vec3::MIN), |(low, high), point| {
+            let place = Vec4::from_array(point.position_range);
+            let (center, range) = (place.truncate(), place.w);
+            (low.min(center - range), high.max(center + range))
+        })
 }
 
 fn prepare_pair(
@@ -2226,7 +2257,9 @@ pub(crate) mod tests {
                 shadow_view_forward,
                 shadow_options,
                 fog_color_density,
-                fog_start
+                fog_start,
+                lights_low,
+                lights_high
             );
         }
         verify_struct!(PBR_SHADER, PointData, position_range, intensity);
@@ -2253,6 +2286,24 @@ pub(crate) mod tests {
             );
         }
         Ok(())
+    }
+
+    #[test]
+    fn point_lights_are_looked_at_only_where_one_of_them_reaches() {
+        let light = |place: Vec3, range| PointData {
+            position_range: place.extend(range).to_array(),
+            intensity: [1.0; 4],
+        };
+        let lights = [
+            light(Vec3::new(-1.0, 2.0, 0.0), 3.0),
+            light(Vec3::new(10.0, 1.0, -5.0), 0.5),
+        ];
+        assert_eq!(
+            light_reach(&lights),
+            (Vec3::new(-4.0, -1.0, -5.5), Vec3::new(10.5, 5.0, 3.0))
+        );
+        let (low, high) = light_reach(&[]);
+        assert!(low.cmpgt(high).all(), "nothing is inside");
     }
 
     #[test]

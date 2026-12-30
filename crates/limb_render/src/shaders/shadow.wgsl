@@ -14,6 +14,8 @@ struct Frame {
     shadow_options: vec4<u32>,
     fog_color_density: vec4<f32>,
     fog_start: vec4<f32>,
+    lights_low: vec4<f32>,
+    lights_high: vec4<f32>,
 }
 
 struct MaterialUniform {
