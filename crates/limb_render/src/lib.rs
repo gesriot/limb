@@ -62,6 +62,9 @@ mod terrain_tests;
 mod texture;
 mod timestamp;
 mod viewport;
+mod water;
+#[cfg(test)]
+mod water_tests;
 
 #[doc(hidden)]
 pub use benchmark_support::{

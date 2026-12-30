@@ -29,10 +29,11 @@ use crate::{
     shadow::{self, CASCADE_COUNT, ShadowLayerDraws, ShadowMap},
     shadow_math::{DEFAULT_CASCADE_SPLIT_LAMBDA, fit_directional_cascades},
     terrain::{self, TerrainRender},
+    water::{WaterRender, WaterTarget},
 };
 
 pub(crate) const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
-const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+pub(crate) const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const PBR_SHADER: &str = concat!(
     include_str!("shaders/skinning.wgsl"),
     "\n",
@@ -90,6 +91,8 @@ pub struct ViewportSettings {
     pub collider_wireframe: bool,
     /// Draw the triangles given to [`PbrRenderer::set_overlay`].
     pub overlay: bool,
+    /// Fill the view with water while the camera is under its surface.
+    pub underwater: bool,
 }
 
 impl Default for ViewportSettings {
@@ -104,6 +107,7 @@ impl Default for ViewportSettings {
             shadow_debug_cascades: false,
             collider_wireframe: false,
             overlay: true,
+            underwater: true,
         }
     }
 }
@@ -235,6 +239,26 @@ pub(crate) struct Frame {
     fog_start: [f32; 4],
 }
 
+impl Frame {
+    /// Exposed light of the sky and of the sun that level water sends back if
+    /// its color is white. `from_above` is the light of the environment map.
+    pub(crate) fn light_on_water(&self, from_above: Vec3) -> [Vec3; 2] {
+        let exposure = self.eye_exposure[3];
+        let sun = Vec4::from_array(self.sun_illuminance).truncate();
+        let height = (-self.sun_direction[1]).max(0.0);
+        [
+            from_above * (self.environment[0] * exposure),
+            sun * (height * exposure / std::f32::consts::PI),
+        ]
+    }
+
+    /// Water in place of the fog, up to a surface over the eye.
+    pub(crate) fn fill_with_water(&mut self, color: Vec3, density: f32, depth: f32) {
+        self.fog_color_density = color.extend(density).to_array();
+        self.fog_start = [0.0, 1.0, depth, 0.0];
+    }
+}
+
 #[repr(C, align(16))]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub(crate) struct ObjectData {
@@ -325,31 +349,47 @@ struct PointData {
 
 /// Storage buffers have at least one slot so the binding is valid even in an
 /// empty scene; the frame uniform supplies the actual light count.
-struct StorageBuffer {
-    gpu: wgpu::Buffer,
+pub(crate) struct StorageBuffer {
+    pub(crate) gpu: wgpu::Buffer,
     stride: u64,
     label: &'static str,
+    usage: wgpu::BufferUsages,
 }
 
 impl StorageBuffer {
     fn new(device: &wgpu::Device, stride: u64, label: &'static str) -> Self {
+        Self::with_usage(device, stride, label, wgpu::BufferUsages::STORAGE)
+    }
+
+    pub(crate) fn with_usage(
+        device: &wgpu::Device,
+        stride: u64,
+        label: &'static str,
+        usage: wgpu::BufferUsages,
+    ) -> Self {
         Self {
-            gpu: Self::allocate(device, stride, label),
+            gpu: Self::allocate(device, stride, label, usage),
             stride,
             label,
+            usage,
         }
     }
 
-    fn allocate(device: &wgpu::Device, bytes: u64, label: &'static str) -> wgpu::Buffer {
+    fn allocate(
+        device: &wgpu::Device,
+        bytes: u64,
+        label: &'static str,
+        usage: wgpu::BufferUsages,
+    ) -> wgpu::Buffer {
         device.create_buffer(&wgpu::BufferDescriptor {
             label: Some(label),
             size: bytes,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            usage: usage | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         })
     }
 
-    fn ensure_capacity(
+    pub(crate) fn ensure_capacity(
         &mut self,
         device: &wgpu::Device,
         count: usize,
@@ -367,7 +407,7 @@ impl StorageBuffer {
             return Err(RenderError::Capacity(self.label));
         }
         let capacity = count.next_power_of_two().min(max);
-        self.gpu = Self::allocate(device, capacity * self.stride, self.label);
+        self.gpu = Self::allocate(device, capacity * self.stride, self.label, self.usage);
         Ok(true)
     }
 }
@@ -380,6 +420,8 @@ struct HdrTarget {
     depth: wgpu::TextureView,
     tonemap_group: wgpu::BindGroup,
     post: PostTargets,
+    /// Only for scenes with water, which reads the scene behind it.
+    water: Option<WaterTarget>,
 }
 
 impl HdrTarget {
@@ -388,6 +430,7 @@ impl HdrTarget {
         layout: &wgpu::BindGroupLayout,
         size: [u32; 2],
         samples: u32,
+        water: bool,
     ) -> Self {
         let view = |label, format, sample_count, usage| {
             device
@@ -409,12 +452,27 @@ impl HdrTarget {
         };
         let attachment = wgpu::TextureUsages::RENDER_ATTACHMENT;
         let resolved_usage = attachment | wgpu::TextureUsages::TEXTURE_BINDING;
-        #[cfg(test)]
-        let resolved_usage = resolved_usage | wgpu::TextureUsages::COPY_SRC;
+        // Without multisampling the water copies the scene instead of resolving it.
+        let copied = water && samples == 1;
+        let resolved_usage = if copied || cfg!(test) {
+            resolved_usage | wgpu::TextureUsages::COPY_SRC
+        } else {
+            resolved_usage
+        };
         let resolved = view("linear HDR resolve", HDR, 1, resolved_usage);
         let multisampled =
             (samples != 1).then(|| view("multisampled HDR", HDR, samples, attachment));
-        let depth = view("viewport depth", DEPTH, samples, attachment);
+        let read = wgpu::TextureUsages::TEXTURE_BINDING;
+        let depth_usage = if water { attachment | read } else { attachment };
+        let depth = view("viewport depth", DEPTH, samples, depth_usage);
+        let water = water.then(|| {
+            let write = if copied {
+                wgpu::TextureUsages::COPY_DST
+            } else {
+                attachment
+            };
+            WaterTarget::new(view("scene behind the water", HDR, 1, read | write))
+        });
         let tonemap_group = texture_group(device, layout, &resolved);
         Self {
             size,
@@ -424,6 +482,7 @@ impl HdrTarget {
             depth,
             tonemap_group,
             post: PostTargets::default(),
+            water,
         }
     }
 }
@@ -987,6 +1046,7 @@ pub struct PbrRenderer {
     world_bounds: WorldBounds,
     terrain: TerrainRender,
     particles: ParticleRender,
+    water: WaterRender,
     has_encoded_frame: bool,
     visibility: Visibility,
     shadow_visibility: ShadowVisibility,
@@ -1092,6 +1152,7 @@ impl PbrRenderer {
             world_bounds: WorldBounds::default(),
             terrain: TerrainRender::default(),
             particles: ParticleRender::default(),
+            water: WaterRender::default(),
             has_encoded_frame: false,
             visibility: Visibility::default(),
             shadow_visibility: ShadowVisibility::default(),
@@ -1136,6 +1197,7 @@ impl PbrRenderer {
         self.cache.clear_non_builtin();
         self.terrain.clear();
         self.particles.clear();
+        self.water.clear();
         if self
             .environment
             .as_ref()
@@ -1262,13 +1324,16 @@ impl PbrRenderer {
         if self.pipelines.samples != samples {
             self.pipelines = ScenePipelines::new(device, &self.layouts, &self.shaders, samples);
         }
+        let frustum = Frustum::from_view_projection(frame.camera.view_projection);
+        self.water
+            .collect(frame.scene, frame.camera, frustum.as_ref());
         let size = frame.target.size;
-        if self
-            .hdr
-            .as_ref()
-            .is_none_or(|target| target.size != size || target.samples != samples)
-        {
-            self.hdr = Some(HdrTarget::new(device, &self.layouts.tone, size, samples));
+        let has_water = self.water.any();
+        if self.hdr.as_ref().is_none_or(|target| {
+            target.size != size || target.samples != samples || target.water.is_some() != has_water
+        }) {
+            let tone = &self.layouts.tone;
+            self.hdr = Some(HdrTarget::new(device, tone, size, samples, has_water));
         }
 
         let post = PostPlan::new(frame.post_process, size);
@@ -1289,6 +1354,13 @@ impl PbrRenderer {
         )?;
         uniforms.fog_color_density = post.fog_color_density;
         uniforms.fog_start = post.fog_start;
+        self.water.light(
+            &mut uniforms,
+            frame.camera,
+            (environment_handle, map),
+            size,
+            frame.settings.underwater,
+        );
         let candidate_start = Instant::now();
         let light_and_environment = candidate_start - prep_start;
         self.collect_candidates(frame.scene, frame.assets, frame.settings.parallel_culling);
@@ -1302,7 +1374,6 @@ impl PbrRenderer {
         )?;
         let culling_start = Instant::now();
         let candidates = culling_start - candidate_start;
-        let frustum = Frustum::from_view_projection(frame.camera.view_projection);
         let scene_bounds = self
             .world_bounds
             .prepare(&self.candidates.items, frame.settings.parallel_culling);
@@ -1343,10 +1414,9 @@ impl PbrRenderer {
                 candidate.model,
                 candidate.key.mirrored,
                 || {
-                    visible
-                        .world_bounds
-                        .center()
-                        .distance_squared(frame.camera.position)
+                    let center = visible.world_bounds.center();
+                    let distance = center.distance_squared(frame.camera.position);
+                    (distance, self.water.hides(center))
                 },
                 skin.as_deref().map_or(&[], |pose| pose.palette()),
                 |raw| prepare_pair(&mut self.cache, &mut upload, frame.assets, raw),
@@ -1361,6 +1431,7 @@ impl PbrRenderer {
             &self.layouts.picture,
             &mut self.cache,
             (frame.scene, frame.assets, frame.camera.position),
+            &self.water,
         )?;
 
         // Both independent passes refer to a common object slot by a compact
@@ -1475,6 +1546,19 @@ impl PbrRenderer {
         };
 
         self.terrain.upload_positions(device, queue)?;
+        let hdr = self
+            .hdr
+            .as_mut()
+            .expect("HDR targets were allocated for the current frame");
+        if let Some(target) = &mut hdr.water {
+            self.water.prepare(
+                (device, queue),
+                [&self.layouts.frame, &self.ibl.layout],
+                samples,
+                target,
+                &hdr.depth,
+            )?;
+        }
         let wire = self.collider_wire.prepare(device, queue, &frame)?;
         let buffer_stages = BufferPreparationTimings {
             light_and_environment,
@@ -1520,87 +1604,42 @@ impl PbrRenderer {
             .hdr
             .as_ref()
             .expect("HDR targets were allocated for the current frame");
-        let draw_calls = {
-            let resolve = hdr.multisampled.is_some();
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("linear HDR scene"),
-                timestamp_writes: timestamps.map(|frame| frame.pass(GpuTimestampPass::Main)),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: hdr.multisampled.as_ref().unwrap_or(&hdr.resolved),
-                    depth_slice: None,
-                    resolve_target: resolve.then_some(&hdr.resolved),
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(if frame.target.transparent {
-                            wgpu::Color::TRANSPARENT
-                        } else {
-                            wgpu::Color::BLACK
-                        }),
-                        store: if resolve {
-                            wgpu::StoreOp::Discard
-                        } else {
-                            wgpu::StoreOp::Store
-                        },
-                    },
-                })],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &hdr.depth,
-                    depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(1.0),
-                        store: wgpu::StoreOp::Discard,
-                    }),
-                    stencil_ops: None,
-                }),
-                ..Default::default()
-            });
-            // The three logical geometry passes share these HDR attachments so MSAA
-            // resolves only once, after transparency has been composited in linear space.
-            let opaque_calls = self.draw_meshes(
-                &mut pass,
-                &self.pipelines.opaque,
-                &environment.baked.bind_group,
-                self.packing.opaque.runs(0),
-            );
-            // The total packed object count was validated against u32 and the GPU limits.
-            let masked_start = self.packing.opaque.len() as u32;
-            let blend_start = masked_start + self.packing.masked.len() as u32;
-            let mask_calls = self.draw_meshes(
-                &mut pass,
-                &self.pipelines.mask,
-                &environment.baked.bind_group,
-                self.packing.masked.runs(masked_start),
-            );
-            let terrain_calls = self.terrain.draw_color(
-                &mut pass,
-                &self.pipelines.terrain,
-                &self.frame_group,
-                &environment.baked.bind_group,
-            );
-            if !frame.target.transparent {
-                pass.set_pipeline(&self.pipelines.sky);
-                pass.set_bind_group(0, &self.frame_group, &[]);
-                pass.set_bind_group(1, &environment.baked.bind_group, &[]);
-                pass.draw(0..3, 0..1);
-            }
-            if frame.settings.grid {
-                pass.set_pipeline(&self.pipelines.grid);
-                pass.set_bind_group(0, &self.frame_group, &[]);
-                pass.draw(0..4, 0..1);
-            }
-            let blend_calls = self.draw_meshes(
-                &mut pass,
+        // The water reads the color and the depth of what is behind it, so with
+        // water in sight a second pass draws it and all that is in front of it.
+        let water = hdr.water.as_ref().filter(|_| self.water.visible());
+        // The total packed object count was validated against u32 and the GPU limits.
+        let masked_start = self.packing.opaque.len() as u32;
+        let blend_start = masked_start + self.packing.masked.len() as u32;
+        let draw_grid = |pass: &mut wgpu::RenderPass<'_>| {
+            pass.set_pipeline(&self.pipelines.grid);
+            pass.set_bind_group(0, &self.frame_group, &[]);
+            pass.draw(0..4, 0..1);
+        };
+        // Translucent meshes and particles on one side of the water.
+        let draw_blended = |pass: &mut wgpu::RenderPass<'_>, behind_water: bool| {
+            let calls = self.draw_meshes(
+                pass,
                 &self.pipelines.blend,
                 &environment.baked.bind_group,
                 self.packing
                     .blended
                     .iter()
                     .enumerate()
+                    .filter(|(_, draw)| draw.behind_water == behind_water)
                     .map(|(index, draw)| {
                         let instance = blend_start + index as u32;
                         (draw.item.key, instance..instance + 1)
                     }),
             );
-            self.particles
-                .draw(&mut pass, &self.pipelines.particles, &self.frame_group);
+            self.particles.draw(
+                pass,
+                &self.pipelines.particles,
+                &self.frame_group,
+                behind_water,
+            );
+            calls
+        };
+        let draw_editor_lines = |pass: &mut wgpu::RenderPass<'_>| {
             if frame.settings.overlay
                 && let Some((buffer, count)) = &self.overlay
             {
@@ -1622,8 +1661,125 @@ impl PbrRenderer {
                 pass.set_vertex_buffer(0, buffer.slice(..));
                 pass.draw(0..count, 0..1);
             }
+        };
+        let multisampled = hdr.multisampled.is_some();
+        let scene_color = hdr.multisampled.as_ref().unwrap_or(&hdr.resolved);
+        let mut draw_calls = {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("linear HDR scene"),
+                timestamp_writes: timestamps
+                    .map(|frame| frame.main_boundary(true, water.is_none())),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: scene_color,
+                    depth_slice: None,
+                    resolve_target: multisampled
+                        .then(|| water.map_or(&hdr.resolved, |water| &water.color)),
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(if frame.target.transparent {
+                            wgpu::Color::TRANSPARENT
+                        } else {
+                            wgpu::Color::BLACK
+                        }),
+                        store: if multisampled && water.is_none() {
+                            wgpu::StoreOp::Discard
+                        } else {
+                            wgpu::StoreOp::Store
+                        },
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &hdr.depth,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: if water.is_none() {
+                            wgpu::StoreOp::Discard
+                        } else {
+                            wgpu::StoreOp::Store
+                        },
+                    }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+            // The three logical geometry passes share these HDR attachments so MSAA
+            // resolves only once, after transparency has been composited in linear space.
+            let opaque_calls = self.draw_meshes(
+                &mut pass,
+                &self.pipelines.opaque,
+                &environment.baked.bind_group,
+                self.packing.opaque.runs(0),
+            );
+            let mask_calls = self.draw_meshes(
+                &mut pass,
+                &self.pipelines.mask,
+                &environment.baked.bind_group,
+                self.packing.masked.runs(masked_start),
+            );
+            let terrain_calls = self.terrain.draw_color(
+                &mut pass,
+                &self.pipelines.terrain,
+                &self.frame_group,
+                &environment.baked.bind_group,
+            );
+            if !frame.target.transparent {
+                pass.set_pipeline(&self.pipelines.sky);
+                pass.set_bind_group(0, &self.frame_group, &[]);
+                pass.set_bind_group(1, &environment.baked.bind_group, &[]);
+                pass.draw(0..3, 0..1);
+            }
+            if frame.settings.grid && (water.is_none() || self.water.hides_ground()) {
+                draw_grid(&mut pass);
+            }
+            let blend_calls = draw_blended(&mut pass, water.is_some());
+            if water.is_none() {
+                draw_editor_lines(&mut pass);
+            }
             opaque_calls + mask_calls + terrain_calls + blend_calls
         };
+        if let Some(water) = water {
+            if !multisampled {
+                encoder.copy_texture_to_texture(
+                    hdr.resolved.texture().as_image_copy(),
+                    water.color.texture().as_image_copy(),
+                    water.color.texture().size(),
+                );
+            }
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("water and what is in front of it"),
+                timestamp_writes: timestamps.map(|frame| frame.main_boundary(false, true)),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: scene_color,
+                    depth_slice: None,
+                    resolve_target: multisampled.then_some(&hdr.resolved),
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: if multisampled {
+                            wgpu::StoreOp::Discard
+                        } else {
+                            wgpu::StoreOp::Store
+                        },
+                    },
+                })],
+                // Read-only, because the water also samples it.
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &hdr.depth,
+                    depth_ops: None,
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+            draw_calls += self.water.draw(
+                &mut pass,
+                &self.frame_group,
+                water,
+                &environment.baked.bind_group,
+            );
+            if frame.settings.grid && !self.water.hides_ground() {
+                draw_grid(&mut pass);
+            }
+            draw_calls += draw_blended(&mut pass, false);
+            draw_editor_lines(&mut pass);
+        }
         if post.styled_output() {
             let hdr = self
                 .hdr

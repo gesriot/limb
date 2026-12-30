@@ -99,6 +99,8 @@ impl ObjectSlot {
 pub(crate) struct BlendDraw {
     pub(crate) item: DrawItem,
     distance_squared: f32,
+    /// Seen through a surface of water, so drawn before it.
+    pub(crate) behind_water: bool,
 }
 
 /// One compact appearance in a color or shadow phase. Mirroring occupies
@@ -368,7 +370,8 @@ impl FramePacking {
         candidate: usize,
         model: Mat4,
         mirrored: bool,
-        distance_squared: impl FnOnce() -> f32,
+        // Squared distance to the eye, and whether water is in between.
+        blend_order: impl FnOnce() -> (f32, bool),
         joints: &[Mat4],
         prepare: impl FnOnce(RawPair) -> Result<RawPair, RenderError>,
     ) -> Result<bool, RenderError> {
@@ -386,13 +389,17 @@ impl FramePacking {
                 self.masked
                     .push(IndexedDraw::new(canonical.index, object_id, mirrored))
             }
-            AlphaMode::Blend => self.blended.push(BlendDraw {
-                item: DrawItem {
-                    key: canonical.handles.draw_key(mirrored),
-                    index: object_id as usize,
-                },
-                distance_squared: distance_squared(),
-            }),
+            AlphaMode::Blend => {
+                let (distance_squared, behind_water) = blend_order();
+                self.blended.push(BlendDraw {
+                    item: DrawItem {
+                        key: canonical.handles.draw_key(mirrored),
+                        index: object_id as usize,
+                    },
+                    distance_squared,
+                    behind_water,
+                });
+            }
         }
         Ok(true)
     }
@@ -852,7 +859,7 @@ impl PackingFixture {
                     index,
                     candidate.model,
                     mirrored,
-                    || world_center.distance_squared(eye),
+                    || (world_center.distance_squared(eye), false),
                     palettes.get(index).copied().unwrap_or(&[]),
                     prepare,
                 )?;
@@ -1003,7 +1010,7 @@ mod tests {
                 prepares += 1;
                 Ok(raw)
             };
-            packing.add_camera(0, models[0], false, || 0.0, &[], &mut prepare)?;
+            packing.add_camera(0, models[0], false, || (0.0, false), &[], &mut prepare)?;
             packing.add_shadow(0, models[0], false, 0b1001, &[], &mut prepare)?;
             packing.add_shadow(1, models[1], false, 0b0100, &[], &mut prepare)?;
 
@@ -1092,7 +1099,7 @@ mod tests {
         for (i, (_, mirrored)) in all.into_iter().enumerate() {
             let x = if mirrored { -1.0 } else { 1.0 };
             let model = Mat4::from_scale(Vec3::new(x, 1.0, 1.0));
-            frame.add_camera(i, model, mirrored, || 0.0, &[], &mut prepare)?;
+            frame.add_camera(i, model, mirrored, || (0.0, false), &[], &mut prepare)?;
             frame.add_shadow(i, model, mirrored, 0b0101, &[], &mut prepare)?;
         }
         frame.finish();

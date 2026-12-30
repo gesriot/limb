@@ -354,10 +354,10 @@ mod tests {
                         candidate.model,
                         candidate.key.mirrored,
                         || {
-                            candidate
+                            let center = candidate
                                 .model
-                                .transform_point3(candidate.local_bounds.center())
-                                .length_squared()
+                                .transform_point3(candidate.local_bounds.center());
+                            (center.length_squared(), false)
                         },
                         &[],
                         prepare,

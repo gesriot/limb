@@ -37,7 +37,7 @@ fn vs_main(@builtin(vertex_index) index: u32) -> SkyVertex {
 // rough-specular maps cached; the moving key light supplies direct shading.
 fn cycle_sky(ray: vec3<f32>, ambient: vec3<f32>) -> vec3<f32> {
     let daylight = frame.environment.z;
-    let base = ambient * mix(vec3<f32>(0.53, 0.65, 1.0), vec3<f32>(1.0), daylight);
+    let base = ambient * sky_tint();
     let key = frame.sun_illuminance.rgb;
     let lux = max(key.r, max(key.g, key.b));
     let hue = key / max(lux, 1e-6);
@@ -64,6 +64,13 @@ fn fs_main(fragment: SkyVertex) -> @location(0) vec4<f32> {
     }
     let color = clamp(exposed, vec3<f32>(0.0), vec3<f32>(65504.0));
     let density = frame.fog_color_density.w;
+    if frame.fog_start.y > 0.0 {
+        // Under water the whole sky is behind the water over the eye, and what
+        // is below the horizon is behind an endless depth of it.
+        let way = frame.fog_start.z / max(ray.y, 1e-6);
+        let opacity = select(1.0, fog_opacity(way, density, 0.0), ray.y > 0.0);
+        return vec4<f32>(mix(color, frame.fog_color_density.rgb, opacity), 1.0);
+    }
     if density > 0.0 {
         // Match fogged distant geometry at the horizon, not the whole sky dome.
         let far_distance = length(ray_delta) / max(abs(point.w), 1e-6);

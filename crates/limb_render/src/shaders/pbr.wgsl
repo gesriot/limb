@@ -447,8 +447,9 @@ fn shade(fragment: VertexOut, surface: SurfaceSample, sun_visibility: f32, unlit
 fn fogged(color: vec3<f32>, world_position: vec3<f32>) -> vec3<f32> {
     let density = frame.fog_color_density.w;
     if density > 0.0 {
-        let opacity = fog_opacity(distance(world_position, frame.eye_exposure.xyz), density, frame.fog_start.x);
-        return mix(color, frame.fog_color_density.rgb, opacity);
+        let way = distance(world_position, frame.eye_exposure.xyz)
+            * fogged_part(world_position.y - frame.eye_exposure.y);
+        return mix(color, frame.fog_color_density.rgb, fog_opacity(way, density, frame.fog_start.x));
     }
     return color;
 }

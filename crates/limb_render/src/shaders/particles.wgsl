@@ -25,7 +25,8 @@ fn vs_particle(
     let right = normalize(vec3<f32>(m[0].x, m[1].x, m[2].x));
     let up = normalize(vec3<f32>(m[0].y, m[1].y, m[2].y));
     let world = center_size.xyz + (right * corner.x + up * corner.y) * center_size.w;
-    let distance = distance(center_size.xyz, frame.eye_exposure.xyz);
+    let distance = distance(center_size.xyz, frame.eye_exposure.xyz)
+        * fogged_part(center_size.y - frame.eye_exposure.y);
     let fog = fog_opacity(distance, frame.fog_color_density.w, frame.fog_start.x);
     return ParticleOut(
         frame.view_projection * vec4<f32>(world, 1.0),

@@ -10,6 +10,7 @@ use limb_scene::{MAX_PARTICLES, ParticleBlend, Scene};
 use crate::{
     cache::{GpuAssetCache, HandleBuildHasher, UploadContext},
     pbr::RenderError,
+    water::WaterRender,
 };
 
 /// `None` is the soft round dot that the shader draws.
@@ -28,6 +29,8 @@ struct Instance {
 #[derive(Clone, Copy)]
 struct Sorted {
     distance: f32,
+    /// Seen through a surface of water, so drawn before it.
+    behind_water: bool,
     picture: Picture,
     instance: Instance,
 }
@@ -36,7 +39,8 @@ struct Sorted {
 pub(crate) struct ParticleRender {
     sorted: Vec<Sorted>,
     instances: Vec<Instance>,
-    runs: Vec<(Picture, Range<u32>)>,
+    /// With one picture, all on one side of the water.
+    runs: Vec<(Picture, bool, Range<u32>)>,
     pictures: HashMap<Picture, wgpu::BindGroup, HandleBuildHasher>,
     buffer: Option<wgpu::Buffer>,
 }
@@ -85,6 +89,7 @@ impl ParticleRender {
         layout: &wgpu::BindGroupLayout,
         cache: &mut GpuAssetCache,
         (scene, assets, eye): (&Scene, &AssetServer, Vec3),
+        water: &WaterRender,
     ) -> Result<(), RenderError> {
         self.sorted.clear();
         self.instances.clear();
@@ -103,6 +108,7 @@ impl ParticleRender {
             let covers = particle.blend == ParticleBlend::Normal;
             self.sorted.push(Sorted {
                 distance: particle.position.distance_squared(eye),
+                behind_water: water.hides(particle.position),
                 picture,
                 instance: Instance {
                     position: particle.position.to_array(),
@@ -119,12 +125,19 @@ impl ParticleRender {
             .sort_unstable_by(|a, b| b.distance.total_cmp(&a.distance));
         for (index, sorted) in (0..).zip(&self.sorted) {
             match self.runs.last_mut() {
-                Some((picture, run)) if *picture == sorted.picture => run.end = index + 1,
-                _ => self.runs.push((sorted.picture, index..index + 1)),
+                Some((picture, behind, run))
+                    if (*picture, *behind) == (sorted.picture, sorted.behind_water) =>
+                {
+                    run.end = index + 1;
+                }
+                _ => {
+                    let run = index..index + 1;
+                    self.runs.push((sorted.picture, sorted.behind_water, run));
+                }
             }
             self.instances.push(sorted.instance);
         }
-        for (picture, _) in &self.runs {
+        for (picture, ..) in &self.runs {
             if self.pictures.contains_key(picture) {
                 continue;
             }
@@ -158,19 +171,24 @@ impl ParticleRender {
         Ok(())
     }
 
+    /// The particles on one side of the water. Without water none is behind it.
     pub(crate) fn draw(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         pipeline: &wgpu::RenderPipeline,
         frame: &wgpu::BindGroup,
+        behind_water: bool,
     ) {
-        let Some(buffer) = self.buffer.as_ref().filter(|_| !self.runs.is_empty()) else {
+        let mut runs = (self.runs.iter())
+            .filter(|(_, behind, _)| *behind == behind_water)
+            .peekable();
+        let Some(buffer) = self.buffer.as_ref().filter(|_| runs.peek().is_some()) else {
             return;
         };
         pass.set_pipeline(pipeline);
         pass.set_bind_group(0, frame, &[]);
         pass.set_vertex_buffer(0, buffer.slice(..));
-        for (picture, run) in &self.runs {
+        for (picture, _, run) in runs {
             if let Some(group) = self.pictures.get(picture) {
                 pass.set_bind_group(1, group, &[]);
                 pass.draw(0..4, run.clone());

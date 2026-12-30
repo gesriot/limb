@@ -64,6 +64,15 @@ impl<'a> GpuTimestampFrame<'a> {
         (first || last).then(|| self.boundary_writes(GpuTimestampPass::Shadow, first, last))
     }
 
+    /// With water the scene takes two passes, which count as one interval.
+    pub(crate) fn main_boundary(
+        self,
+        first: bool,
+        last: bool,
+    ) -> wgpu::RenderPassTimestampWrites<'a> {
+        self.boundary_writes(GpuTimestampPass::Main, first, last)
+    }
+
     /// Includes the bloom pyramid in the existing post/tonemap interval.
     pub(crate) fn tonemap_boundary(
         self,
