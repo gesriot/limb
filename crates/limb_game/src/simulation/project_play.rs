@@ -329,11 +329,14 @@ impl Simulation {
                 Ok(Applied::SceneChanged) => {
                     // It is the same game, and its next scene may still have to
                     // tell the player how these requests have ended.
-                    for result in commands
-                        .by_ref()
-                        .filter_map(|command| command.result(Err(SaveProblem::Cancelled)))
-                    {
-                        game.add_save_result(result);
+                    for command in commands.by_ref() {
+                        if matches!(command, GameCommand::Save { .. }) {
+                            // The player saves the game and not a scene. In the
+                            // next tick everybody is in place there.
+                            game.commands.push(command);
+                        } else if let Some(result) = command.result(Err(SaveProblem::Cancelled)) {
+                            game.add_save_result(result);
+                        }
                     }
                 }
                 Ok(Applied::GameReplaced) => {

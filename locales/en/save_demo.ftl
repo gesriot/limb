@@ -20,7 +20,6 @@ save-demo-save-failed = The game is not saved. { $reason ->
     [unreadable] The older file in this slot cannot be read.
     [backup_failed] The older file cannot be read, and its copy could not be made.
     [write_failed] The file cannot be written. Check the free space on the disk.
-    [cancelled] The place has changed. Save again.
    *[other] The reason is in the log.
 }
 save-demo-load-failed = { $reason ->

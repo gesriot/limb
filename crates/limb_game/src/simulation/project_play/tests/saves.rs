@@ -238,7 +238,7 @@ fn the_next_scene_gets_the_results_and_a_new_game_does_not() -> Result<()> {
                 elseif Input.is_key_just_pressed("F6") then
                     Game.save("last")
                     Game.new_game()
-                    Game.save("after")
+                    Game.save("never")
                 end
             end,
         }"#,
@@ -251,8 +251,12 @@ fn the_next_scene_gets_the_results_and_a_new_game_does_not() -> Result<()> {
     step(&mut simulation, &mut f, None)?;
     assert_eq!(
         notes(&simulation)?,
-        "1 save before ok;2 save after cancelled;3 load before cancelled;"
+        "1 save before ok;3 load before cancelled;"
     );
+    // The game is saved where the player has just come to.
+    step(&mut simulation, &mut f, None)?;
+    assert!(notes(&simulation)?.ends_with(";2 save after ok;"));
+    assert_eq!(f.store.load("after")?.active_scene, "scenes/house.ron");
 
     step(&mut simulation, &mut f, Some(Key::F6))?;
     assert_eq!(simulation.active_scene(), Some(f.project.startup_scene()));
@@ -262,7 +266,7 @@ fn the_next_scene_gets_the_results_and_a_new_game_does_not() -> Result<()> {
     assert!(!simulation.is_script_faulted(id));
     let mut slots: Vec<_> = f.store.list()?.into_iter().map(|save| save.slot).collect();
     slots.sort();
-    assert_eq!(slots, ["before", "last"]);
+    assert_eq!(slots, ["after", "before", "last"]);
     Ok(())
 }
 
