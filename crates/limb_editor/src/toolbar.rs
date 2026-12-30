@@ -4,7 +4,10 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
-use egui::{Button, Id, Modal, Ui};
+use egui::{
+    Button, Id, Modal, PopupCloseBehavior, Ui,
+    containers::menu::{MenuButton, MenuConfig},
+};
 use limb_assets::AssetPath;
 use limb_project::RecentProject;
 use limb_render::ViewportSettings;
@@ -198,7 +201,13 @@ impl Toolbar {
                     ui.menu_button("File", |ui| self.file_menu(ui, state, &mut action));
                     ui.menu_button("Edit", |ui| edit_menu(ui, state, &mut action));
                     ui.menu_button("Create", |ui| create_menu(ui, state, &mut action));
-                    ui.menu_button("View", |ui| view_menu(ui, state, view));
+                    // Several options are often changed at once. Rendering
+                    // takes this over; a command closes the menu by itself.
+                    let config =
+                        MenuConfig::new().close_behavior(PopupCloseBehavior::CloseOnClickOutside);
+                    MenuButton::new("View")
+                        .config(config)
+                        .ui(ui, |ui| view_menu(ui, state, view));
                 });
             });
             // Keep the transport in the middle of the window, whatever the

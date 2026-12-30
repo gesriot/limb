@@ -2463,6 +2463,57 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_view_menu_stays_open_until_a_command_or_a_click_elsewhere() -> anyhow::Result<()> {
+        let log = limb_core::logging::LogBuffer::new(8);
+        let mut screen = Screen::new(EditorState::new(log)?);
+        let msaa = "Antialiasing (MSAA 4×)";
+        let before = screen.dock.viewport_settings;
+
+        screen.click_text("View")?;
+        for option in ["Grid", "Colliders", "Navigation"] {
+            screen.click_text(option)?;
+            assert!(screen.shows(option), "{option} closed the menu");
+        }
+        assert_ne!(screen.dock.viewport_settings.grid, before.grid);
+        assert!(screen.dock.viewport_settings.collider_wireframe);
+        assert!(screen.dock.show_navigation);
+
+        screen.click_text("Rendering")?;
+        for times in 1..=3 {
+            assert!(screen.shows(msaa));
+            screen.click_text(msaa)?;
+            let changed = screen.dock.viewport_settings.msaa != before.msaa;
+            assert_eq!(changed, times % 2 == 1);
+        }
+        screen.click_text("Shadow distance ")?;
+        assert!(screen.shows(msaa), "a click on a number closed the menu");
+        let typed = |text: &str| vec![Event::Text(text.into())];
+        screen.step(typed("7"));
+        screen.click_text(msaa)?;
+        assert_eq!(screen.dock.viewport_settings.shadow_distance, 7.0);
+        assert!(screen.shows(msaa) && screen.shows("Grid"));
+
+        screen.click(IN_VIEWPORT);
+        assert!(!screen.shows(msaa) && !screen.shows("Grid"));
+
+        screen.click_text("View")?;
+        screen.click_text("Reset Layout")?;
+        assert!(!screen.shows("Grid"), "a command closes the menu");
+
+        screen.click_text("View")?;
+        assert!(screen.shows("Grid"));
+        screen.step(vec![Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        assert!(!screen.shows("Grid"));
+        Ok(())
+    }
+
     const IN_VIEWPORT: Pos2 = Pos2::new(660.0, 320.0);
     const IN_HIERARCHY: Pos2 = Pos2::new(50.0, 420.0);
 

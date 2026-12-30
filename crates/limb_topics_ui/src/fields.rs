@@ -1,8 +1,10 @@
 //! The fields of a topic and of one answer: names, languages and texts.
 
 use egui::{
-    Align, Button, CentralPanel, Color32, FontId, Label, Layout, Panel, RichText, ScrollArea,
-    TextBuffer, TextEdit, TextFormat, TextStyle, Ui, text::LayoutJob,
+    Align, Button, CentralPanel, Color32, FontId, Label, Layout, Panel, PopupCloseBehavior,
+    RichText, ScrollArea, TextBuffer, TextEdit, TextFormat, TextStyle, Ui,
+    containers::menu::{MenuButton, MenuConfig},
+    text::LayoutJob,
 };
 use limb_gameplay::Expr;
 use limb_topics::{Answer, Catalog, Keys, Kind, Linker, Place, Text, Topics};
@@ -16,6 +18,12 @@ use crate::{
 
 /// Room for the longest label, so fields of all parts stand in one line.
 pub const LABEL: f32 = 76.0;
+
+/// A click into one of the fields must not close the menu they are in.
+fn fields_menu<'a>(text: impl egui::IntoAtoms<'a>) -> MenuButton<'a> {
+    let config = MenuConfig::new().close_behavior(PopupCloseBehavior::CloseOnClickOutside);
+    MenuButton::new(text).config(config)
+}
 
 impl Editor {
     /// The languages a text is shown in.
@@ -85,7 +93,7 @@ impl Editor {
             0 => "Forms".to_owned(),
             count => format!("Forms {count}"),
         };
-        ui.menu_button(text, |ui| {
+        fields_menu(text).ui(ui, |ui| {
             ui.set_width(280.0);
             ui.label(
                 "A text links to the topic where it has the name, also with an ending of up to \
@@ -131,7 +139,7 @@ impl Editor {
 
     /// The table of values that texts can use as `{ $name }`.
     fn values_ui(&mut self, ui: &mut Ui, topics: &mut Topics) {
-        ui.menu_button("Values", |ui| {
+        fields_menu("Values").ui(ui, |ui| {
             ui.set_width(330.0);
             ui.label("A text can use these as { $name }. Each is an expression.");
             let mut args: Vec<(String, String)> = topics.args.clone().into_iter().collect();

@@ -1039,3 +1039,25 @@ fn content_that_disappears_is_not_shown() -> Tested {
     assert_eq!(desk.editor.place().answer, None);
     Ok(())
 }
+
+#[test]
+fn the_fields_of_a_menu_can_be_written() -> Tested {
+    let desk = &mut Desk::new()?;
+    desk.topics.args.insert("speaker".into(), "speaker".into());
+    desk.click_text("Values");
+    desk.click_text("speaker");
+    assert!(desk.shows("Each is an expression"));
+    desk.press(Modifiers::NONE, Key::End);
+    desk.frame(vec![Event::Text(".name".into())]);
+    assert_eq!(desk.topics.args["speaker"], "speaker.name");
+    desk.press(Modifiers::NONE, Key::Escape);
+
+    desk.click_text("Forms");
+    // The first one is the language of the answer.
+    let place = desk.find_text("en", 1) + vec2(0.0, 30.0);
+    desk.click(place);
+    desk.frame(vec![Event::Text("harbors".into())]);
+    let harbor = desk.topics.topic("harbor").ok_or("no topic")?;
+    assert_eq!(harbor.forms.get("en"), "harbors");
+    Ok(())
+}
