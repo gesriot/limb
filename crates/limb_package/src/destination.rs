@@ -181,7 +181,7 @@ impl Destination {
             let program = entry.map_err(at("read", folder))?.path();
             if program
                 .extension()
-                .is_some_and(|extension| extension == "exe")
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("exe"))
                 && let Err(source) = fs::OpenOptions::new().write(true).open(&program)
                 && source.raw_os_error() == Some(SHARING_VIOLATION)
             {

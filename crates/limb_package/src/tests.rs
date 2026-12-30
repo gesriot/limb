@@ -538,21 +538,27 @@ fn a_running_game_is_not_replaced() -> Result<()> {
     )?;
     let result = fixture.package(false)?;
     fs::write(result.join("earlier"), "works")?;
-    let mut game = Command::new(fixture.launcher(&result))
-        .arg("nothing")
-        .current_dir(&fixture.out)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .spawn()?;
-    let replaced = fixture.package(true);
-    let running = game.try_wait()?.is_none();
-    game.kill()?;
-    game.wait()?;
-    assert!(running);
-    let error = replaced.expect_err("the game runs");
-    assert!(matches!(error, PackageError::InUse { .. }), "{error}");
-    assert_eq!(fs::read_to_string(result.join("earlier"))?, "works");
-    assert_eq!(fs::read_dir(&fixture.out)?.count(), 1);
+    let program = fixture.launcher(&result);
+    // The player may have renamed the program.
+    let renamed = program.with_extension("EXE");
+    for program in [&program, &renamed] {
+        fs::rename(fixture.launcher(&result), program)?;
+        let mut game = Command::new(program)
+            .arg("nothing")
+            .current_dir(&fixture.out)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()?;
+        let replaced = fixture.package(true);
+        let running = game.try_wait()?.is_none();
+        game.kill()?;
+        game.wait()?;
+        assert!(running);
+        let error = replaced.expect_err("the game runs");
+        assert!(matches!(error, PackageError::InUse { .. }), "{error}");
+        assert_eq!(fs::read_to_string(result.join("earlier"))?, "works");
+        assert_eq!(fs::read_dir(&fixture.out)?.count(), 1);
+    }
     fixture.package(true)?;
     assert!(!result.join("earlier").exists());
     Ok(())
