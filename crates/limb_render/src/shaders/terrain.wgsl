@@ -75,7 +75,11 @@ fn fs_terrain(fragment: VertexOut) -> @location(0) vec4<f32> {
     let n = normalize_or_zero(fragment.world_normal);
     let t = normalize_or_zero(fragment.world_tangent - n * dot(n, fragment.world_tangent));
     let b = cross(n, t) * fragment.handedness;
-    let normal = normalize_or_zero(t * tangent_normal.x + b * tangent_normal.y + n * tangent_normal.z);
+    var normal = normalize_or_zero(t * tangent_normal.x + b * tangent_normal.y + n * tangent_normal.z);
+    // At the edge of a bank the smooth normal may face away from the eye that
+    // sees the ground there, and no light would come from it.
+    let view = normalize_or_zero(frame.eye_exposure.xyz - fragment.world_position);
+    normal = normalize_or_zero(normal + view * max(0.02 - dot(normal, view), 0.0));
     let surface = SurfaceSample(vec4<f32>(clamp(albedo, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0),
         normal, clamp(orm.b, 0.0, 1.0), clamp(orm.g, 0.045, 1.0), clamp(orm.r, 0.0, 1.0), vec3<f32>(0.0));
     let shadow = directional_shadow(fragment, receiver, false);

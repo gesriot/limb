@@ -263,6 +263,39 @@ fn terrain_casts_onto_mesh_and_receives_mesh_shadows() -> Result<()> {
 
 #[test]
 #[ignore = "requires a native graphics adapter, but not a display server"]
+fn the_edge_of_a_bank_is_as_light_as_the_ground() -> Result<()> {
+    let name = "the_edge_of_a_bank_is_as_light_as_the_ground";
+    let mut fixture = Fixture::new(name, 33, 0.25, false)?;
+    let land = fixture
+        .assets
+        .terrain_mut(&fixture.path)
+        .context("fixture terrain asset")?;
+    let bottom = land.height_sample(-2.0);
+    for (index, height) in land.heights.iter_mut().enumerate() {
+        if index % 33 > 16 {
+            *height = bottom;
+        }
+    }
+    // Along the flat ground, whose smooth normals at the edge lean away.
+    let position = Vec3::new(-3.0, FLAT_HEIGHT + 0.4, 0.0);
+    let camera = ViewportCamera {
+        view_projection: Mat4::perspective_rh(0.5, 1.0, 0.1, 50.0)
+            * Mat4::look_at_rh(position, Vec3::Y * FLAT_HEIGHT, Vec3::Y),
+        position,
+    };
+    let image = fixture.render(camera, false)?;
+    save_png(name, &image)?;
+    let [inland, ..] = pixel(&image, camera, Vec3::new(-0.6, FLAT_HEIGHT, 0.0));
+    let [edge, ..] = pixel(&image, camera, Vec3::new(-0.04, FLAT_HEIGHT, 0.0));
+    assert!(
+        inland > 100 && inland.abs_diff(edge) < 30,
+        "ground {inland}, its edge {edge}"
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a native graphics adapter, but not a display server"]
 fn terrain_draws_only_visible_chunks_and_reuploads_a_single_brush_chunk() -> Result<()> {
     let name = "terrain_draws_only_visible_chunks_and_reuploads_a_single_brush_chunk";
     let mut fixture = Fixture::new(name, 129, 0.125, true)?;
