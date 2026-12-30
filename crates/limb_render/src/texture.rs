@@ -69,11 +69,15 @@ impl MipGenerator {
     /// The caller has checked `data.size()` against the device limits.
     /// `srgb` comes from the material slot, not from the source image alone:
     /// a single glTF image may feed both a color slot and a data slot.
+    ///
+    /// Every texture is sent to the GPU on its own. Metal takes no more than
+    /// 4096 command buffers at once, and each mipmap needs two: in the commands
+    /// of one frame, some two hundred textures lost the device. The GPU also
+    /// begins its work while the CPU prepares the next texture.
     pub(crate) fn upload(
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        encoder: &mut wgpu::CommandEncoder,
         data: &TextureData,
         srgb: bool,
     ) -> wgpu::Texture {
@@ -115,7 +119,11 @@ impl MipGenerator {
             size,
         );
 
-        self.generate_mips(encoder, device, &texture, pipeline, 0);
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("mipmaps of a material texture"),
+        });
+        self.generate_mips(&mut encoder, device, &texture, pipeline, 0);
+        queue.submit([encoder.finish()]);
         texture
     }
 
@@ -243,7 +251,7 @@ mod tests {
         srgb: bool,
     ) -> Result<RgbaImage> {
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        let source = generator.upload(&gpu.device, &gpu.queue, &mut encoder, data, srgb);
+        let source = generator.upload(&gpu.device, &gpu.queue, data, srgb);
         let size = wgpu::Extent3d {
             width: 1,
             height: 1,
@@ -318,6 +326,22 @@ mod tests {
         )?;
         let odd = smallest_mip(&gpu, &generator, &odd, false)?;
         assert_pixel(&odd, [51, 51, 51, 255]);
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires a working native graphics adapter, but not a display server"]
+    fn hundreds_of_textures_do_not_lose_the_device() -> Result<()> {
+        let gpu = test_gpu("hundreds_of_textures_do_not_lose_the_device")?;
+        let generator = MipGenerator::new(&gpu.device);
+        let long = TextureData::new(1024, 1, vec![200; 1024 * 4])?;
+        for _ in 0..500 {
+            generator.upload(&gpu.device, &gpu.queue, &long, false);
+        }
+        assert_pixel(
+            &smallest_mip(&gpu, &generator, &long, false)?,
+            [200, 200, 200, 200],
+        );
         Ok(())
     }
 }

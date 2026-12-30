@@ -211,7 +211,6 @@ struct TextureCache {
 pub(crate) struct UploadContext<'a> {
     pub(crate) device: &'a wgpu::Device,
     pub(crate) queue: &'a wgpu::Queue,
-    pub(crate) encoder: &'a mut wgpu::CommandEncoder,
     pub(crate) material_layout: &'a wgpu::BindGroupLayout,
 }
 
@@ -283,13 +282,9 @@ impl TextureCache {
                     limit,
                 });
             }
-            let texture = self.mips.upload(
-                gpu.device,
-                gpu.queue,
-                gpu.encoder,
-                data,
-                color_space == ColorSpace::Srgb,
-            );
+            let texture =
+                self.mips
+                    .upload(gpu.device, gpu.queue, data, color_space == ColorSpace::Srgb);
             let path = assets.texture_path(key.handle);
             entry.insert(GpuTexture {
                 view: texture.create_view(&Default::default()),

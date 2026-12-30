@@ -1412,7 +1412,6 @@ impl PbrRenderer {
         let mut upload = UploadContext {
             device,
             queue,
-            encoder,
             material_layout: &self.layouts.material,
         };
         // Compact in place to exactly the drawable camera-visible items, so a
@@ -1454,7 +1453,7 @@ impl PbrRenderer {
         // u32 index; the overlapping camera/shadow set is packed only once.
         let visible_objects = drawable + visible_terrain;
         let (shadow_culling, terrain_casters) =
-            self.prepare_shadows(device, queue, encoder, &frame, &mut uniforms, scene_bounds)?;
+            self.prepare_shadows(device, queue, &frame, &mut uniforms, scene_bounds)?;
         let shadow_casters = self.packing.unique_shadow_casters + terrain_casters;
         let packing = packing_start.elapsed().saturating_sub(shadow_culling);
         let sorting_start = Instant::now();
@@ -1844,7 +1843,6 @@ impl PbrRenderer {
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        encoder: &mut wgpu::CommandEncoder,
         frame: &PbrFrame<'_>,
         uniforms: &mut Frame,
         bounds: Option<Aabb>,
@@ -1904,7 +1902,6 @@ impl PbrRenderer {
         let mut upload = UploadContext {
             device,
             queue,
-            encoder,
             material_layout: &self.layouts.material,
         };
         for visible in &self.shadow_visibility.items {
