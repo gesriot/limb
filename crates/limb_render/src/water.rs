@@ -64,7 +64,11 @@ const RIPPLES: [[f64; 2]; 4] = [[1.9, 28.0], [0.71, -41.0], [0.27, 75.0], [0.45,
 /// Exposed light that an eye under water sees at the least, blue as at night.
 /// The eye gets used to the dark: a swimmer still tells the surface from the
 /// bottom.
-const LEAST_LIGHT: Vec3 = Vec3::new(0.2, 0.35, 0.45);
+const LEAST_LIGHT: Vec3 = Vec3::new(0.35, 0.6, 0.77);
+/// How many times more light than in the air such an eye takes in at the most.
+/// It is for all it sees, or the light water would hide what is dark. Enough
+/// for the night of a day cycle that nobody has changed.
+const WIDEST_EYE: f32 = 8.0;
 /// Texels along a side of the tiled noise of the ripples, and its cells.
 const NOISE_SIZE: u32 = 256;
 const NOISE_CELLS: u32 = 32;
@@ -252,16 +256,24 @@ impl WaterRender {
                 light
             }
         };
-        let [sky, sun] = frame.light_on_water(from_above);
+        let around = self.around_eye().filter(|_| underwater);
+        let around = around.map(|shown| (shown.body.water, -shown.eye_above));
+        let mut light = frame.light_on_water(from_above);
+        if around.is_some() {
+            let gain = LEAST_LIGHT.max_element() / (light[0] + light[1]).max_element();
+            let gain = gain.clamp(1.0, WIDEST_EYE);
+            frame.expose_more(gain);
+            light = light.map(|light| light * gain);
+        }
+        let [sky, sun] = light;
         let depth = depth_terms(camera, size);
         for shown in &self.shown {
             self.data
                 .push(WaterData::new(shown, self.eye, [sky, sun], depth));
         }
-        if underwater && let Some(shown) = self.around_eye() {
-            let water = shown.body.water;
+        if let Some((water, depth)) = around {
             let color = water.color * (sky + sun).max(LEAST_LIGHT);
-            frame.fill_with_water(color, visible_density(water.clarity), -shown.eye_above);
+            frame.fill_with_water(color, visible_density(water.clarity), depth);
         }
     }
 

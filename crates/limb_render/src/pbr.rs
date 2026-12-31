@@ -255,6 +255,10 @@ impl Frame {
         ]
     }
 
+    pub(crate) fn expose_more(&mut self, gain: f32) {
+        self.eye_exposure[3] *= gain;
+    }
+
     /// Water in place of the fog, up to a surface over the eye.
     pub(crate) fn fill_with_water(&mut self, color: Vec3, density: f32, depth: f32) {
         self.fog_color_density = color.extend(density).to_array();
