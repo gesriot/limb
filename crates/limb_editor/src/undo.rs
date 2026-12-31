@@ -788,19 +788,27 @@ mod tests {
             value: modified.clone(),
         });
 
+        let named =
+            |scene: &Scene| ["original", "modified"].map(|name| scene.find_by_name(name).is_some());
+        assert_eq!(named(&scene), [false, false]);
         assert!(stack.undo(&mut scene, &mut assets, &registry)?);
         assert_eq!(current(&scene, &assets, &registry, uuid, "Tag")?, modified);
+        assert_eq!(named(&scene), [false, true]);
         assert!(stack.undo(&mut scene, &mut assets, &registry)?);
         assert_eq!(current(&scene, &assets, &registry, uuid, "Tag")?, original);
+        assert_eq!(named(&scene), [true, false]);
         assert!(stack.undo(&mut scene, &mut assets, &registry)?);
         assert!(scene.component::<Tag>(entity).is_none());
+        assert_eq!(named(&scene), [false, false]);
 
         assert!(stack.redo(&mut scene, &mut assets, &registry)?);
         assert_eq!(current(&scene, &assets, &registry, uuid, "Tag")?, original);
         assert!(stack.redo(&mut scene, &mut assets, &registry)?);
         assert_eq!(current(&scene, &assets, &registry, uuid, "Tag")?, modified);
+        assert_eq!(named(&scene), [false, true]);
         assert!(stack.redo(&mut scene, &mut assets, &registry)?);
         assert!(scene.component::<Tag>(entity).is_none());
+        assert_eq!(named(&scene), [false, false]);
         Ok(())
     }
 

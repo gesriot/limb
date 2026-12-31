@@ -25,3 +25,7 @@ criterion.workspace = true
 [[bench]]
 name = "hierarchy"
 harness = false
+
+[[bench]]
+name = "names"
+harness = false

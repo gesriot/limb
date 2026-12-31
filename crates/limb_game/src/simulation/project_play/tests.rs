@@ -202,6 +202,11 @@ fn loading_restores_the_same_sky_light_and_unmodified_authored_pose() -> Result<
 fn absent_spawn_malformed_slot_and_foreign_slot_do_not_replace_the_world() -> Result<()> {
     let mut f = Fixture::new()?;
     f.write_scene("scenes/no-point.ron", &Scene::new())?;
+    let mut two_points = Scene::new();
+    for _ in 0..2 {
+        tagged(&mut two_points, "Arrival")?;
+    }
+    f.write_scene("scenes/two-points.ron", &two_points)?;
     let mut street = Scene::new();
     let player = tagged(&mut street, "Street actor")?;
     let id = street.uuid(player).context("fixture actor UUID")?;
@@ -211,10 +216,12 @@ fn absent_spawn_malformed_slot_and_foreign_slot_do_not_replace_the_world() -> Re
         .game
         .facts
         .set("guard_seen", Fact::Bool(true))?;
-    assert!(matches!(
-        simulation.apply_game_command(&change("scenes/no-point.ron", "Arrival")?, &mut f.assets),
-        Err(SimulationError::SpawnPoint { .. })
-    ));
+    for path in ["scenes/no-point.ron", "scenes/two-points.ron"] {
+        assert!(matches!(
+            simulation.apply_game_command(&change(path, "Arrival")?, &mut f.assets),
+            Err(SimulationError::SpawnPoint { .. })
+        ));
+    }
     assert!(
         simulation
             .apply_game_command(&change("scenes/no-file.ron", "Arrival")?, &mut f.assets)

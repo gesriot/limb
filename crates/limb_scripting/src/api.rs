@@ -873,6 +873,44 @@ mod tests {
     }
 
     #[test]
+    fn lua_finds_the_smallest_of_equal_names_among_the_living() -> Result<()> {
+        let mut scene = Scene::new();
+        for id in [30, 10, 20] {
+            let entity = scene.spawn_with_uuid(Uuid::from_u128(id))?;
+            scene.set_tag(entity, Tag("Лампа".into()))?;
+            let position = Vec3::X * id as f32;
+            let place = Transform {
+                position,
+                ..Default::default()
+            };
+            scene.set_transform(entity, place)?;
+        }
+        let lua = api_lua(ScriptContext::new(scene))?;
+        for id in [10, 20, 30] {
+            let x: f32 = lua
+                .load(r#"lamp = Scene.find_by_name("Лампа") return (lamp:get_position())"#)
+                .eval()?;
+            assert_eq!(x, id as f32);
+            lua.load(
+                r#"
+                assert(Scene.find_by_name("лампа") == nil)
+                assert(Scene.find_by_name("Лампа ") == nil)
+                assert(Scene.find_by_name("") == nil)
+                lamp:destroy()
+                assert(Scene.find_by_name("Лампа") == lamp)
+                "#,
+            )
+            .exec()?;
+            with_context(&lua, |ctx| {
+                ctx.flush_commands().map_err(mlua::Error::external)
+            })?;
+        }
+        lua.load(r#"assert(Scene.find_by_name("Лампа") == nil)"#)
+            .exec()?;
+        Ok(())
+    }
+
+    #[test]
     fn print_writes_a_line_of_the_log() -> Result<()> {
         let lua = api_lua(ScriptContext::new(Scene::new()))?;
         let logs = LogBuffer::new(4);

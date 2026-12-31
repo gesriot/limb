@@ -3,6 +3,7 @@ mod audio;
 mod equipment_visual;
 mod interaction;
 mod inventory;
+mod names;
 mod navigation;
 mod particles;
 mod physics;
@@ -29,6 +30,7 @@ use crate::{
     RenderGlobalTransform, SceneError, ScriptComponent, Tag, Terrain, Transform, TransformDirty,
     Uuid, Water,
 };
+use names::Names;
 use render_sources::RenderSourceOrder;
 use transform_propagation::TransformQueries;
 
@@ -36,6 +38,7 @@ use transform_propagation::TransformQueries;
 pub struct Scene {
     world: World,
     by_uuid: HashMap<Uuid, Entity>,
+    names: Names,
     roots: Vec<Entity>,
     dirty_roots: Vec<Entity>,
     transform_stack: Vec<(Entity, Mat4)>,
@@ -89,21 +92,12 @@ impl Scene {
     /// Find a live entity with this exact tag. Duplicate names resolve by
     /// UUID, independently of hecs archetype order.
     pub fn find_by_name(&self, name: &str) -> Option<Uuid> {
-        self.world
-            .query::<(&Uuid, &Tag)>()
-            .iter()
-            .filter_map(|(&uuid, tag)| (tag.0 == name).then_some(uuid))
-            .min()
+        self.names.smallest(name)
     }
 
     /// Reject ambiguous authored names when resolving a spawn point.
     pub fn find_unique_by_name(&self, name: &str) -> Option<Uuid> {
-        let mut query = self.world.query::<(&Uuid, &Tag)>();
-        let mut matches = query
-            .iter()
-            .filter_map(|(&uuid, tag)| (tag.0 == name).then_some(uuid));
-        let first = matches.next()?;
-        matches.next().is_none().then_some(first)
+        self.names.only(name)
     }
 
     /// Read the authoritative world position, never the interpolated render
@@ -356,6 +350,7 @@ impl Scene {
             let uuid = self
                 .uuid(current)
                 .expect("each live scene entity has a UUID");
+            self.forget_name(current);
             self.world
                 .despawn(current)
                 .expect("the detached subtree contains only live entities");
@@ -508,9 +503,16 @@ impl Scene {
         let new_render_source = render_sources::is_render_source(type_id)
             && self.render_sources.get().is_some()
             && self.component::<T>(entity).is_none();
+        let is_name = type_id == TypeId::of::<Tag>();
+        if is_name {
+            self.forget_name(entity);
+        }
         self.world
             .insert_one(entity, value)
             .map_err(|_| SceneError::NoSuchEntity(entity))?;
+        if is_name {
+            self.learn_name(entity);
+        }
         if type_id == TypeId::of::<Transform>() {
             self.mark_dirty(entity);
         }
@@ -529,6 +531,9 @@ impl Scene {
             return Err(SceneError::RequiredComponent("Transform"));
         }
         if self.component::<T>(entity).is_some() {
+            if TypeId::of::<T>() == TypeId::of::<Tag>() {
+                self.forget_name(entity);
+            }
             self.world
                 .remove_one::<T>(entity)
                 .expect("the checked component exists on this live entity");
@@ -537,6 +542,21 @@ impl Scene {
             }
         }
         Ok(())
+    }
+
+    /// Before its tag changes, or the entity goes.
+    fn forget_name(&mut self, entity: Entity) {
+        let mut query = self.world.query_one::<(&Uuid, &Tag)>(entity);
+        if let Ok((&uuid, tag)) = query.get() {
+            self.names.remove(&tag.0, uuid);
+        }
+    }
+
+    fn learn_name(&mut self, entity: Entity) {
+        let mut query = self.world.query_one::<(&Uuid, &Tag)>(entity);
+        if let Ok((&uuid, tag)) = query.get() {
+            self.names.add(&tag.0, uuid);
+        }
     }
 
     fn mark_dirty(&self, entity: Entity) {
@@ -1025,6 +1045,124 @@ mod tests {
         assert_eq!(scene.find_by_name("Bullet"), Some(later_uuid));
         scene.despawn_recursive(older_entity)?;
         assert_eq!(scene.find_by_name("Bullet"), None);
+        // Capitals, spaces and accents count, and an empty name is a name.
+        let names = [
+            "Bullet",
+            "bullet",
+            "Bullet ",
+            " Bullet",
+            "",
+            "Пуля",
+            "е\u{308}",
+            "ё",
+        ];
+        for (index, name) in names.into_iter().enumerate() {
+            let entity = scene.spawn_with_uuid(Uuid::from_u128(100 + index as u128))?;
+            assert_eq!(scene.find_by_name(name), None);
+            scene.set_tag(entity, Tag(name.into()))?;
+        }
+        for (index, name) in names.into_iter().enumerate() {
+            let uuid = Some(Uuid::from_u128(100 + index as u128));
+            assert_eq!(scene.find_by_name(name), uuid, "{name:?}");
+            assert_eq!(scene.find_unique_by_name(name), uuid, "{name:?}");
+        }
+        Ok(())
+    }
+
+    /// What the index has to answer, from the tags themselves.
+    fn check_names(scene: &Scene, names: &[&str], step: &str) {
+        for name in names {
+            let mut found: Vec<Uuid> = scene
+                .world
+                .query::<(&Uuid, &Tag)>()
+                .iter()
+                .filter_map(|(&uuid, tag)| (tag.0 == *name).then_some(uuid))
+                .collect();
+            found.sort();
+            // The second look sees what the first one has left behind.
+            for _ in 0..2 {
+                let first = found.first().copied();
+                assert_eq!(scene.find_by_name(name), first, "{name:?} after {step}");
+                let only = first.filter(|_| found.len() == 1);
+                assert_eq!(
+                    scene.find_unique_by_name(name),
+                    only,
+                    "{name:?} after {step}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn names_agree_with_the_tags_after_every_change() -> Result<(), SceneError> {
+        const NAMES: [&str; 6] = ["Bullet", "bullet", "", "Лампа", "Post", "nobody has this"];
+        let registry = ComponentRegistry::new();
+        // The same UUIDs live in two scenes, each with names of its own.
+        let mut scenes = [Scene::new(), Scene::new()];
+        let mut seed = 7_u64;
+        let mut random = |below: usize| {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) as usize % below
+        };
+        for _ in 0..4_000 {
+            let index = random(2);
+            let scene = &mut scenes[index];
+            let uuid = Uuid::from_u128(1 + random(40) as u128);
+            let step = match (scene.entity_by_uuid(uuid), random(12)) {
+                (None, _) => {
+                    let entity = scene.spawn_with_uuid(uuid)?;
+                    if random(3) > 0 {
+                        scene.set_tag(entity, Tag(NAMES[random(5)].into()))?;
+                    }
+                    "a spawn"
+                }
+                (Some(entity), 0..4) => {
+                    scene.set_tag(entity, Tag(NAMES[random(5)].into()))?;
+                    "a new name"
+                }
+                (Some(entity), 4) => {
+                    scene.remove_component::<Tag>(entity)?;
+                    "the loss of a name"
+                }
+                (Some(entity), 5) => {
+                    // To another archetype and back.
+                    if scene.component::<LightComponent>(entity).is_some() {
+                        scene.remove_component::<LightComponent>(entity)?;
+                    } else {
+                        scene.set_light(entity, LightComponent::default())?;
+                    }
+                    "a change of the archetype"
+                }
+                (Some(entity), 6..9) => {
+                    let parent = Uuid::from_u128(1 + random(40) as u128);
+                    let parent = scene.entity_by_uuid(parent);
+                    // A cycle is refused and changes nothing.
+                    let _ = scene.set_parent(entity, parent);
+                    "a new parent"
+                }
+                (Some(entity), 9 | 10) => {
+                    scene.despawn_recursive(entity)?;
+                    assert!(scene.set_tag(entity, Tag("Post".into())).is_err());
+                    "the end of a branch"
+                }
+                (Some(_), _) => {
+                    *scene = scene.clone_scene(&registry)?;
+                    "a copy"
+                }
+            };
+            for scene in &scenes {
+                check_names(scene, &NAMES, step);
+            }
+        }
+        // Names that nobody has any more are not kept.
+        for scene in &mut scenes {
+            while let Some(&root) = scene.roots().first() {
+                scene.despawn_recursive(root)?;
+            }
+            assert!(scene.names.is_empty());
+        }
         Ok(())
     }
 

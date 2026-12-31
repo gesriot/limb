@@ -420,6 +420,7 @@ mod tests {
             Some(&transform)
         );
         assert_eq!(loaded.component::<Tag>(child).as_deref(), Some(&tag));
+        assert_eq!(loaded.find_unique_by_name(&tag.0), loaded.uuid(child));
         assert_eq!(
             loaded.component::<CameraComponent>(child).as_deref(),
             Some(&camera)
