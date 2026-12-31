@@ -14,7 +14,9 @@ impl Editor {
             .count();
         if missing > 0 {
             let text = format!("Missing translations: {missing}");
-            ui.checkbox(&mut self.translations, text);
+            let hint = "Show which texts wait for a translation";
+            ui.checkbox(&mut self.translations, text)
+                .on_hover_text(hint);
         }
         let mut shown: Vec<_> = problems
             .iter()
@@ -22,7 +24,10 @@ impl Editor {
             .collect();
         shown.sort_by_key(|problem| problem.severity);
         if shown.is_empty() {
-            ui.label("Nothing found");
+            ui.label(match missing {
+                0 => "Nothing found",
+                _ => "Nothing else found",
+            });
         }
         for warning in &catalog.warnings {
             ui.label(

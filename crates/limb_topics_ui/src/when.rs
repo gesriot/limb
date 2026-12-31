@@ -157,9 +157,9 @@ pub fn choices<'a, S: AsRef<str>>(names: &'a [(S, String)]) -> impl Iterator<Ite
 
 /// Properties with a field of their own: the first plain condition about
 /// each. The rest are rows like any other.
-fn fields(answer: &Answer) -> BTreeMap<String, (usize, OneOf)> {
+fn fields(conditions: &[String]) -> BTreeMap<String, (usize, OneOf)> {
     let mut fields = BTreeMap::new();
-    for (at, source) in answer.conditions.iter().enumerate() {
+    for (at, source) in conditions.iter().enumerate() {
         if let Some(one) = OneOf::parse(source)
             && let Subject::Speaker(name) = &one.subject
             && !name.is_empty()
@@ -182,12 +182,16 @@ fn known_values(names: &Names<'_>, subject: &Subject) -> Vec<Fact> {
             known.push(value);
         }
     };
-    for (_, answer) in names.topics.answers() {
-        for one in answer.conditions.iter().filter_map(|it| OneOf::parse(it)) {
-            if one.subject == *subject {
-                one.values.into_iter().for_each(&mut add);
-            }
+    let topics = names.topics.topics();
+    let whole = topics.flat_map(|(_, topic)| &topic.conditions);
+    let answers = names.topics.answers();
+    let conditions = whole.chain(answers.flat_map(|(_, answer)| &answer.conditions));
+    for one in conditions.filter_map(|it| OneOf::parse(it)) {
+        if one.subject == *subject {
+            one.values.into_iter().for_each(&mut add);
         }
+    }
+    for (_, answer) in names.topics.answers() {
         for row in answer.effects.iter().filter_map(|it| EffectRow::parse(it)) {
             if let EffectRow::Assign(other, Assign::Set, value) = row
                 && other == *subject
@@ -214,11 +218,13 @@ impl Editor {
             let color = Part::When.color(ui);
             ui.label(RichText::new("Conditions").strong().color(color));
             let written = !self.on_entry || self.has_writer(topics);
-            if written && self.answer(topics).is_some() {
+            if written && self.conditions(topics).is_some() {
                 self.add_condition_ui(ui, topics, catalog);
             }
             ui.weak(if self.on_entry {
                 "of the answer that writes the entry"
+            } else if self.on_topic() {
+                "of the whole topic, before any answer is looked for"
             } else {
                 "All of them have to hold"
             });
@@ -234,23 +240,35 @@ impl Editor {
             ui.take_available_space();
             return;
         }
-        let Some(answer) = self.answer(topics).cloned() else {
+        let Some(conditions) = self.conditions(topics).cloned() else {
             ui.take_available_space();
             return;
         };
+        let answer = self.answer(topics).cloned();
+        let id = answer.as_ref().map_or(&self.topic, |answer| &answer.id);
         let mut area = ScrollArea::vertical()
-            .id_salt(("topics-conditions", &answer.id))
+            .id_salt(("topics-conditions", id))
             .auto_shrink(false);
         if let Some(offset) = self.conditions_offset.take() {
             area = area.vertical_scroll_offset(offset);
         }
         area.show(ui, |ui| {
-            self.reply_ui(ui, topics, catalog, &answer);
-            self.who_ui(ui, topics, catalog, &answer);
+            if let Some(answer) = &answer {
+                self.reply_ui(ui, topics, catalog, answer);
+            }
+            self.who_ui(ui, topics, catalog, &conditions);
             ui.add_space(4.0);
-            self.when_ui(ui, topics, catalog, &answer);
+            self.when_ui(ui, topics, catalog, &conditions);
             ui.add_space(8.0);
         });
+    }
+
+    /// The conditions in the window: of an answer, or of the topic itself.
+    fn conditions<'d>(&self, topics: &'d Topics) -> Option<&'d Vec<String>> {
+        match self.on_topic() {
+            true => topics.topic(&self.topic).map(|topic| &topic.conditions),
+            false => self.answer(topics).map(|answer| &answer.conditions),
+        }
     }
 
     fn add_condition_ui(&mut self, ui: &mut Ui, topics: &mut Topics, catalog: &Catalog) {
@@ -288,9 +306,8 @@ impl Editor {
         if let Some(source) = added {
             // It is added at the end.
             self.conditions_offset = Some(10_000.0);
-            self.edit(topics, "Add Condition", None, |answer| {
-                answer.conditions.push(source);
-            });
+            let end = usize::MAX;
+            self.change_condition(topics, "Add Condition", end, Change::Source(source, false));
         }
         if let Some(name) = property {
             self.edit_all(topics, "New Property", None, |topics| {
@@ -338,14 +355,20 @@ impl Editor {
         }
     }
 
-    fn who_ui(&mut self, ui: &mut Ui, topics: &mut Topics, catalog: &Catalog, answer: &Answer) {
-        let fields = fields(answer);
+    fn who_ui(
+        &mut self,
+        ui: &mut Ui,
+        topics: &mut Topics,
+        catalog: &Catalog,
+        conditions: &[String],
+    ) {
+        let fields = fields(conditions);
         let known = catalog.speakers(topics);
         let mut change: Option<(usize, Change)> = None;
-        let end = answer.conditions.len();
+        let end = conditions.len();
         ui.horizontal_wrapped(|ui| {
             let names = self.names(topics, catalog);
-            // Properties people do not have, but the answer asks for.
+            // Properties people do not have, but the conditions ask for.
             let mut all: Vec<&String> = known.keys().chain(fields.keys()).collect();
             all.sort_unstable();
             all.dedup();
@@ -383,9 +406,7 @@ impl Editor {
         at: usize,
         change: Change,
     ) {
-        let Some(id) = self.selection.main().map(str::to_owned) else {
-            return;
-        };
+        let (topic, answer) = (self.topic.clone(), self.selection.main().map(str::to_owned));
         let typing = matches!(change, Change::Source(_, true)).then_some("condition");
         self.edit_all(topics, label, typing, |topics| {
             let source = match change {
@@ -397,20 +418,30 @@ impl Editor {
                 }
                 Change::Remove => None,
             };
-            topics.edit_answer(&id, |answer| match source {
-                Some(source) if at < answer.conditions.len() => answer.conditions[at] = source,
-                Some(source) => answer.conditions.push(source),
-                None if at < answer.conditions.len() => drop(answer.conditions.remove(at)),
+            let change = |conditions: &mut Vec<String>| match source {
+                Some(source) if at < conditions.len() => conditions[at] = source,
+                Some(source) => conditions.push(source),
+                None if at < conditions.len() => drop(conditions.remove(at)),
                 None => {}
-            });
+            };
+            match answer {
+                Some(id) => topics.edit_answer(&id, |answer| change(&mut answer.conditions)),
+                None => topics.edit_topic(&topic, |topic| change(&mut topic.conditions)),
+            }
         });
     }
 
-    fn when_ui(&mut self, ui: &mut Ui, topics: &mut Topics, catalog: &Catalog, answer: &Answer) {
-        let shown: Vec<usize> = fields(answer).into_values().map(|(at, _)| at).collect();
+    fn when_ui(
+        &mut self,
+        ui: &mut Ui,
+        topics: &mut Topics,
+        catalog: &Catalog,
+        conditions: &[String],
+    ) {
+        let shown: Vec<usize> = fields(conditions).into_values().map(|(at, _)| at).collect();
         let mut change: Option<(usize, Change)> = None;
         let names = self.names(topics, catalog);
-        for (at, source) in answer.conditions.iter().enumerate() {
+        for (at, source) in conditions.iter().enumerate() {
             if shown.contains(&at) {
                 continue;
             }

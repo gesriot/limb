@@ -41,6 +41,10 @@ pub struct Topic {
     /// no translations: a language without cases has none.
     #[serde(default, skip_serializing_if = "Text::is_empty", with = "lines")]
     pub forms: Text,
+    /// All of these have to hold before somebody can be asked about it.
+    /// Replies to choices do not wait for them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub conditions: Vec<String>,
     /// From the most special answer to the most general one.
     #[serde(default)]
     pub answers: Vec<Answer>,

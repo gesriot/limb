@@ -8,6 +8,7 @@ use egui_snarl::{
 use limb_assets::AssetPath;
 use limb_gameplay::{BranchCase, DIALOGUE_END, DialogueGraph, DialogueNode, SayNext};
 use limb_scene::Uuid;
+use limb_topics_ui::Wheel;
 
 use super::files;
 use crate::graph_view;
@@ -68,6 +69,10 @@ pub(super) fn show(
         status,
         reading_start,
         reveal,
+        wheel: Wheel::take(
+            ui,
+            egui::Rect::from_min_size(ui.next_widget_position(), size),
+        ),
     };
     SnarlWidget::new()
         .style(graph_view::style())
@@ -188,6 +193,7 @@ struct Viewer<'a> {
     reading_start: Option<egui::Pos2>,
     /// A node to bring into view, and where.
     reveal: Option<(String, egui::Pos2)>,
+    wheel: Option<Wheel>,
 }
 
 impl SnarlViewer<String> for Viewer<'_> {
@@ -205,6 +211,9 @@ impl SnarlViewer<String> for Viewer<'_> {
             && let Some((position, _)) = view.nodes_pos().find(|(_, id)| **id == wanted)
         {
             graph_view::reveal(to_global, target, position);
+        }
+        if let Some(wheel) = self.wheel.take() {
+            wheel.zoom(to_global, graph_view::SCALES);
         }
     }
 

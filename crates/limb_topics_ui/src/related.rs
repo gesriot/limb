@@ -42,8 +42,10 @@ impl Subject {
             Self::Topic(id) => all.filter(|(topic, _)| topic == id).collect(),
             Self::Person(id) => {
                 let person = catalog.people.get(id);
-                let said = |answer: &Answer| person.is_some_and(|it| it.could_say(answer));
-                all.filter(|(_, answer)| said(answer)).collect()
+                let said = |(topic, answer): &(&str, &Answer)| {
+                    person.is_some_and(|it| it.could_say(topics.topic(topic), answer))
+                };
+                all.filter(said).collect()
             }
             Self::Value(property, value) => all
                 .filter(|(_, answer)| {
@@ -139,7 +141,7 @@ impl Editor {
                 topics,
                 homes: &homes,
                 unfolded,
-                said: &|answer| person.is_none_or(|it| it.could_say(answer)),
+                said: &|answer| person.is_none_or(|it| it.could_say(None, answer)),
                 rows: Vec::new(),
             };
             let answers = subject.answers(topics, catalog);
@@ -220,7 +222,11 @@ impl Editor {
         subject: &Subject,
         answers: &[(&str, &Answer)],
     ) {
-        let wanted: Vec<Wanted> = answers.iter().map(|(_, it)| Wanted::new(it)).collect();
+        let topics = builder.topics;
+        let wanted = answers.iter();
+        let wanted: Vec<Wanted> = wanted
+            .map(|(topic, answer)| Wanted::new(topics.topic(topic), answer))
+            .collect();
         let mut people: Vec<_> = catalog
             .people
             .iter()
@@ -274,6 +280,10 @@ impl Editor {
         }
         if let Some((id, _)) = act.clicked {
             self.choose_related(topics, &id);
+        }
+        if let Some(choice) = act.choice {
+            self.choose_related(topics, &choice.0);
+            self.select_choice(choice);
         }
         if let Some(target) = act.target {
             self.go_to_target(topics, &target);

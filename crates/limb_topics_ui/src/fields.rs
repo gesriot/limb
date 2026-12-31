@@ -7,10 +7,12 @@ use egui::{
     text::LayoutJob,
 };
 use limb_gameplay::Expr;
-use limb_topics::{Answer, Catalog, Keys, Kind, Linker, Place, Text, Topics};
+use limb_topics::{Answer, Catalog, Keys, Kind, Linker, Place, Target, Text, Topics};
 
 use crate::{
-    Editor, Part, Request, Section, error_color,
+    Editor, Part, Request, Section,
+    describe::{EMPTY, cut},
+    error_color,
     layout::{Window, fold_button},
     pick::{Choice, Pick},
     severity_color, text_field, warning_color,
@@ -39,34 +41,81 @@ impl Editor {
     pub(crate) fn head_ui(&mut self, ui: &mut Ui, topics: &mut Topics, catalog: &Catalog) {
         ui.add_space(4.0);
         match self.section {
-            Section::Dialogue => self.topic_head_ui(ui, topics),
+            // The topic is the first row below.
+            Section::Dialogue => {}
             Section::Journal => self.quest_head_ui(ui, topics, catalog),
             Section::People => self.people_head_ui(ui, topics, catalog),
         }
         ui.add_space(2.0);
     }
 
-    fn topic_head_ui(&mut self, ui: &mut Ui, topics: &mut Topics) {
-        let Some(topic) = topics.topic(&self.topic) else {
+    /// The topic itself: what it is called, and what is said about it.
+    fn topic_ui(&mut self, ui: &mut Ui, topics: &mut Topics, catalog: &Catalog) {
+        let Some(topic) = topics.topic(&self.topic).cloned() else {
             return;
         };
-        let (kind, name, forms) = (topic.kind, topic.name.clone(), topic.forms.clone());
-        match kind {
+        match topic.kind {
             Kind::Greeting => {
                 ui.heading("Greetings");
+                ui.weak("Every conversation begins with one of them");
             }
             Kind::Call => {
                 ui.heading(&self.topic);
-                ui.weak("a script asks for it by this name");
+                ui.weak("A script asks for it by this name");
             }
             Kind::Topic => {
                 for language in self.languages() {
-                    self.name_ui(ui, topics, &name, &language);
+                    self.name_ui(ui, topics, &topic.name, &language);
                 }
                 ui.horizontal(|ui| {
-                    self.forms_ui(ui, topics, &forms);
+                    self.forms_ui(ui, topics, &topic.forms);
                     ui.weak(&self.topic).on_hover_text("ID");
                 });
+            }
+        }
+        self.mistakes_ui(ui, topics, catalog);
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            let color = Part::Then.color(ui);
+            ui.label(RichText::new("Result").strong().color(color));
+            if ui.button("+ Answer").clicked() {
+                self.add_answer(topics);
+            }
+            ui.weak("The first answer that fits is said");
+        });
+        let mut target = None;
+        ScrollArea::vertical()
+            .id_salt(("topics-result", &self.topic))
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                let asked = topic.answers.iter().filter(|answer| !answer.reply);
+                for (number, answer) in asked.enumerate() {
+                    ui.horizontal(|ui| {
+                        label(ui, &format!("Answer {}", number + 1));
+                        let text = match answer.text.shown(&self.language).trim() {
+                            "" => EMPTY.to_owned(),
+                            text => cut(text, 90),
+                        };
+                        if ui.link(format!("➡ {text}")).clicked() {
+                            target = Some(Target::Answer(answer.id.clone()));
+                        }
+                    });
+                }
+            });
+        if let Some(target) = target {
+            self.go_to_target(topics, &target);
+        }
+    }
+
+    /// Problems of the topic or the answer in the fields.
+    fn mistakes_ui(&mut self, ui: &mut Ui, topics: &Topics, catalog: &Catalog) {
+        for problem in self.problems(topics, catalog).iter() {
+            if problem.topic == self.topic
+                && problem.answer.as_deref() == self.selection.main()
+                && (self.translations || problem.severity != limb_topics::Severity::Translation)
+            {
+                let color = severity_color(ui, problem.severity);
+                ui.label(RichText::new(&problem.message).color(color).small());
             }
         }
     }
@@ -242,11 +291,13 @@ impl Editor {
                 });
             return;
         }
+        if self.on_topic() {
+            return self.topic_ui(ui, topics, catalog);
+        }
         let Some(answer) = self.answer(topics).cloned() else {
-            ui.weak(match self.section {
-                Section::People if self.npc.is_some() => "They have nothing to say yet",
-                Section::People => "No answer asks for them. The graph can add one",
-                _ => "Add an answer to begin",
+            ui.weak(match self.npc {
+                Some(_) => "They have nothing to say yet",
+                None => "No answer asks for them. The graph can add one",
             });
             return;
         };
@@ -335,14 +386,7 @@ impl Editor {
                 self.go_to(topics, &place);
             }
         }
-        for problem in self.problems(topics, catalog).iter() {
-            if problem.answer.as_ref() == Some(&answer.id)
-                && (self.translations || problem.severity != limb_topics::Severity::Translation)
-            {
-                let color = severity_color(ui, problem.severity);
-                ui.label(RichText::new(&problem.message).color(color).small());
-            }
-        }
+        self.mistakes_ui(ui, topics, catalog);
     }
 
     fn sound_ui(&mut self, ui: &mut Ui, topics: &mut Topics, catalog: &Catalog, answer: &Answer) {

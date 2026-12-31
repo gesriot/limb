@@ -27,7 +27,7 @@ mod topics;
 pub use catalog::{Catalog, Person};
 pub use check::{Problem, Severity, check, worst};
 pub use condition::{Compare, OneOf, Row, Subject, quoted};
-pub use conversation::{Conversation, Host, Library, Line, Wanted, could_say};
+pub use conversation::{Conversation, Host, Library, Line, Wanted};
 pub use effect::{Assign, EffectRow, status_name};
 pub use history::{History, Place};
 pub use keys::Keys;

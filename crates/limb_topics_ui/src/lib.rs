@@ -23,6 +23,7 @@ mod talk;
 mod then;
 mod topics;
 mod tree;
+mod wheel;
 mod when;
 
 use std::{collections::BTreeSet, sync::Arc};
@@ -30,8 +31,8 @@ use std::{collections::BTreeSet, sync::Arc};
 use egui::{Color32, Ui};
 use limb_gameplay::Fact;
 use limb_topics::{
-    Answer, Catalog, GREETING, History, Keys, Linker, Place, Problem, Severity, Topics, check,
-    files,
+    Answer, Catalog, GREETING, History, Keys, Linker, Place, Problem, Severity, Topics, Wanted,
+    check, files,
 };
 
 use cache::Cached;
@@ -39,6 +40,7 @@ use describe::Names;
 use layout::{Window, Windows};
 use sections::Section;
 use tree::Selection;
+pub use wheel::Wheel;
 
 /// Something only the host can do.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -117,6 +119,8 @@ pub struct Editor {
     graph: graph::Graph,
     /// Scroll the result or the conditions to a place, once.
     result_offset: Option<f32>,
+    /// Bring the selected choice into view in the result, once.
+    show_choice: bool,
     conditions_offset: Option<f32>,
     /// The field of something that was just added. It gets the keys.
     new_field: Option<egui::Id>,
@@ -131,7 +135,7 @@ pub struct Editor {
     focused: Option<egui::Id>,
     problems: Cached<Version, Vec<Problem>>,
     linkers: [Cached<(String, Version), Linker>; 2],
-    said_by: Cached<(Option<String>, Version), Vec<String>>,
+    said_by: Cached<(String, Option<String>, Version), Vec<String>>,
     writers: Cached<Version, journal::Writers>,
     requests: Vec<Request>,
 }
@@ -161,6 +165,7 @@ impl Default for Editor {
             answer_tree: tree::AnswerTree::default(),
             graph: graph::Graph::default(),
             result_offset: None,
+            show_choice: false,
             conditions_offset: None,
             new_field: None,
             find: find::Find::default(),
@@ -296,6 +301,8 @@ impl Editor {
                 self.select(topics, Some(answer.clone()));
                 // The person could hide the place.
                 self.person = None;
+            } else if place.answer.is_none() {
+                self.selection = Selection::default();
             }
             self.answer_tree.scroll = true;
         }
@@ -331,9 +338,9 @@ impl Editor {
     pub fn show_talk(&mut self, topics: &Topics, catalog: &Catalog) {
         self.show_side(Side::Talk);
         let person = self.person.clone().or_else(|| {
-            let answer = self.answer(topics)?;
+            let wanted = self.wanted(topics);
             let mut people = catalog.people.iter();
-            let found = people.find(|(_, person)| person.could_say(answer));
+            let found = people.find(|(_, person)| wanted.iter().any(|it| person.says(it)));
             found.map(|(id, _)| id.clone())
         });
         self.start_talk(topics, catalog, person);
@@ -347,6 +354,31 @@ impl Editor {
             self.refusal = None;
             self.answer_tree.scroll = true;
         }
+    }
+
+    /// Select the topic itself and none of its answers.
+    fn turn_to_topic(&mut self, id: &str) {
+        self.choose_topic(id);
+        self.selection = Selection::default();
+        self.on_entry = false;
+        self.refusal = None;
+    }
+
+    /// Whether the fields show the topic itself.
+    fn on_topic(&self) -> bool {
+        self.section == Section::Dialogue && !self.on_entry && self.selection.main().is_none()
+    }
+
+    /// Who the fields are about: the people of the answer, or of every answer
+    /// of the topic.
+    fn wanted(&self, topics: &Topics) -> Vec<Wanted> {
+        let topic = topics.topic(&self.topic);
+        let answers = match self.on_topic() {
+            true => topic.map_or(Vec::new(), |topic| topic.answers.iter().collect()),
+            false => self.answer(topics).into_iter().collect(),
+        };
+        let answers = answers.into_iter();
+        answers.map(|answer| Wanted::new(topic, answer)).collect()
     }
 
     /// The name of whatever is chosen in the first list.
@@ -433,6 +465,13 @@ impl Editor {
             .map(|answer| answer.id.as_str())
             .collect();
         self.selection.retain(|id| known.contains(id));
+        if self.selection.choice().is_some_and(|(answer, choice)| {
+            let answer = topics.answer(&answer);
+            answer.is_none_or(|(_, answer)| answer.choice(&choice).is_none())
+        }) {
+            self.selection.leave_choice();
+        }
+        self.answer_tree.enter(&self.topic, topics);
         self.settle_journal(topics, catalog);
     }
 

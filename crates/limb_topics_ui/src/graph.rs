@@ -4,12 +4,14 @@
 use std::{
     cmp::Ordering,
     collections::{BTreeMap, BTreeSet},
+    ops::RangeInclusive,
+    sync::Arc,
 };
 
 use egui::{
-    Button, Color32, CursorIcon, Frame, Id, Key as KeyName, Label, LayerId, Order, Painter,
-    PointerButton, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, TextEdit, Ui, Vec2,
-    emath::TSTransform, pos2, vec2,
+    Button, Color32, CursorIcon, Frame, Galley, Id, Key as KeyName, Label, LayerId, Order, Painter,
+    PointerButton, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, TextEdit, TextStyle,
+    TextWrapMode, Ui, Vec2, WidgetText, emath::TSTransform, pos2, vec2,
 };
 use egui_snarl::{
     InPin, InPinId, NodeId, OutPin, OutPinId, Snarl,
@@ -20,17 +22,20 @@ use limb_topics::{Answer, Catalog, Keys, Kind, Target, Topics, files};
 use crate::{
     Editor, Part, Section, Version,
     describe::{EMPTY, Names, cut},
-    links::{Act, LinkMenu, Node, Pin, about, finishes, nearest, writes},
+    links::{Act, LinkMenu, Node, Pin, about, finishes, landing, writes},
     pick::menu_list,
     tree::{Parent, Selection},
     warning_color,
+    wheel::{Wheel, is_over},
 };
 
 /// More nodes than this are no help to anybody.
 const LIMIT: usize = 300;
 const COLUMN: f32 = 250.0;
 /// How wide a node can be.
-const WIDTH: f32 = 215.0;
+pub const WIDTH: f32 = 215.0;
+/// The part of it that is left for a text, beside pins and margins.
+const TEXT_WIDTH: f32 = WIDTH - 60.0;
 const GAP: f32 = 18.0;
 const ROW: f32 = 24.0;
 /// The room of a node that has one row of pins.
@@ -38,6 +43,9 @@ const NODE: f32 = 66.0;
 /// Letters of a name that a node shows.
 const LETTERS: usize = 30;
 const READABLE: f32 = 0.85;
+/// Behind what fills the fields.
+const SELECTED: Color32 = Color32::from_rgb(35, 75, 110);
+const SCALES: RangeInclusive<f32> = 0.2..=1.5;
 
 /// A node with its pins and where they lead.
 #[derive(Clone, Debug)]
@@ -71,8 +79,8 @@ enum Look {
 pub struct Graph {
     view: Snarl<Shown>,
     key: Option<Key>,
-    /// The whole topic, not only the branch of the selected answer.
-    whole: bool,
+    /// Only the branch of the selected answer, not the whole topic.
+    branch: bool,
     /// Topics whose answers are shown next to them.
     expanded: BTreeSet<String>,
     /// Counts changes of what is shown.
@@ -82,7 +90,8 @@ pub struct Graph {
     laid: BTreeMap<Node, Pos2>,
     area: Option<Rect>,
     look: Look,
-    selected: Option<Node>,
+    /// The node of what the fields show.
+    pub selected: Option<Node>,
     /// What a frame was drawn around. It moves together.
     pub framed: BTreeSet<Node>,
     /// Where the right button went down. The frame begins there.
@@ -91,7 +100,7 @@ pub struct Graph {
     pub writing: Option<Parent>,
     /// Where the graph was in the last frame.
     canvas: Option<Rect>,
-    to_global: TSTransform,
+    pub to_global: TSTransform,
     /// Nodes on the screen, for the tests.
     pub places: BTreeMap<Node, Rect>,
     cut_off: bool,
@@ -175,16 +184,16 @@ impl Graph {
     }
 }
 
-/// Whether the pointer is over the graph, and not over a menu above it.
-fn is_over(ui: &Ui, canvas: Rect, pos: Pos2) -> bool {
-    let layer = ui.ctx().layer_id_at(pos);
-    canvas.contains(pos) && layer.is_none_or(|layer| layer.order <= Order::Middle)
-}
-
 /// Draws over the nodes.
 fn above(ui: &Ui, canvas: Rect) -> Painter {
     let layer = LayerId::new(Order::Foreground, Id::new("topics-graph-above"));
     ui.ctx().layer_painter(layer).with_clip_rect(canvas)
+}
+
+/// A text that is cut where the room for it in a node ends.
+fn fitting(ui: &Ui, text: RichText) -> Arc<Galley> {
+    let cut = Some(TextWrapMode::Truncate);
+    WidgetText::from(text).into_galley(ui, cut, TEXT_WIDTH, TextStyle::Body)
 }
 
 fn height(shown: &Shown) -> f32 {
@@ -319,6 +328,7 @@ impl Editor {
         self.update_graph(topics);
         let selected = match self.on_entry {
             true => self.entry.clone().map(Node::Entry),
+            false if self.on_topic() => Some(Node::Topic(self.topic.clone())),
             false => self.selection.main().map(|id| Node::Answer(id.to_owned())),
         };
         if self.graph.selected != selected {
@@ -362,6 +372,7 @@ impl Editor {
             selection: &self.selection,
             framed: &graph.framed,
             hold: graph.frame_from.map(|_| graph.to_global),
+            wheel: Wheel::take(ui, canvas),
             writing: graph.writing.take(),
             still_writing: None,
             rows: Vec::new(),
@@ -386,7 +397,8 @@ impl Editor {
                 pin_placement: Some(PinPlacement::Edge),
                 pin_size: Some(10.0),
                 collapsible: Some(false),
-                max_scale: Some(1.5),
+                min_scale: Some(*SCALES.start()),
+                max_scale: Some(*SCALES.end()),
                 ..SnarlStyle::new()
             };
             SnarlWidget::new()
@@ -405,15 +417,16 @@ impl Editor {
             && let Some(pos) = pointer.interact_pos()
             && rect.expand(ROW * 2.0).contains(pos)
         {
-            let rows = rows.iter().filter(|(answer, _)| *answer == choice.0);
-            let rows: Vec<f32> = rows.map(|(_, y)| *y).collect();
+            let rows = rows.iter().filter(|(parent, _)| parent.0 == choice.0);
+            let rows: Vec<&(Parent, f32)> = rows.collect();
+            let from = rows.iter().position(|(parent, _)| *parent == choice);
             let half = ROW * graph.to_global.scaling / 2.0;
-            let mut gaps: Vec<f32> = rows.iter().map(|y| y - half).collect();
-            gaps.extend(rows.last().map(|y| y + half));
-            let place = nearest(&gaps, pos.y);
+            let mut edges: Vec<f32> = rows.iter().map(|(_, y)| y - half).collect();
+            edges.extend(rows.last().map(|(_, y)| y + half));
+            let place = landing(&edges, from.unwrap_or_default(), pos.y);
             if dropped {
                 acts.push(Act::MoveChoice(choice, place));
-            } else if let Some(y) = gaps.get(place) {
+            } else if let Some(y) = edges.get(place) {
                 let line = Stroke::new(2.0, ui.visuals().hyperlink_color);
                 above(ui, canvas).hline(rect.x_range(), *y, line);
             }
@@ -455,13 +468,13 @@ impl Editor {
     /// What to show, next to the name of the window.
     pub(crate) fn graph_head_ui(&mut self, ui: &mut Ui) {
         if self.graph_about() == Section::Dialogue {
-            for (whole, text, hint) in [
-                (false, "Branch", "The selected answer and what follows it"),
-                (true, "Whole topic", "Every answer of the topic"),
+            for (branch, text, hint) in [
+                (false, "Whole topic", "Every answer of the topic"),
+                (true, "Branch", "The selected answer and what follows it"),
             ] {
-                let button = Button::selectable(self.graph.whole == whole, text).small();
+                let button = Button::selectable(self.graph.branch == branch, text).small();
                 if ui.add(button).on_hover_text(hint).clicked() {
-                    self.graph.whole = whole;
+                    self.graph.branch = branch;
                 }
             }
         }
@@ -490,12 +503,15 @@ impl Editor {
 
     fn update_graph(&mut self, topics: &Topics) {
         let about = self.graph_about();
+        // Whoever has nothing to say is no part of the topic chosen before.
+        let silent = self.npc.is_some() && self.selection.main().is_none();
         let root = match about {
+            Section::Dialogue if self.section == Section::People && silent => String::new(),
             Section::Dialogue => self.topic.clone(),
             Section::Journal => self.quest.clone().unwrap_or_default(),
             Section::People => format!("{:?}{:?}", self.property, self.value),
         };
-        let branch = about == Section::Dialogue && !self.graph.whole;
+        let branch = about == Section::Dialogue && self.graph.branch;
         let main = self.selection.main().filter(|_| branch).map(str::to_owned);
         let head = main.map(|main| self.head_of(topics, &main));
         let key = Key {
@@ -528,6 +544,7 @@ impl Editor {
             cut_off: false,
         };
         match about {
+            Section::Dialogue if key.root.is_empty() => {}
             Section::Dialogue => {
                 builder.visit(Node::Topic(self.topic.clone()), 0);
             }
@@ -643,11 +660,12 @@ struct Viewer<'a> {
     framed: &'a BTreeSet<Node>,
     /// The view stays as it was while a frame is drawn.
     hold: Option<TSTransform>,
+    wheel: Option<Wheel>,
     writing: Option<Parent>,
     /// What is written in the next frame.
     still_writing: Option<Parent>,
-    /// Answers with the middle of every choice of theirs, from the top.
-    rows: Vec<(String, f32)>,
+    /// The middle of every choice, from the top.
+    rows: Vec<(Parent, f32)>,
     /// The choice that is being dragged, and whether it was let go.
     dragged: Option<(Parent, bool)>,
     expanded: &'a BTreeSet<String>,
@@ -666,14 +684,18 @@ impl Viewer<'_> {
         let names = &self.names;
         match node {
             Node::Topic(id) => {
-                let kind = names.topics.topic(id).map(|topic| topic.kind);
-                let kind = match kind {
+                let topic = names.topics.topic(id);
+                let kind = match topic.map(|topic| topic.kind) {
                     Some(Kind::Greeting) => "said first",
                     Some(Kind::Topic) => "topic",
                     Some(Kind::Call) => "call",
                     None => "gone",
                 };
-                (cut(names.topic(id), LETTERS), kind.to_owned())
+                let mut second = kind.to_owned();
+                for source in topic.into_iter().flat_map(|topic| &topic.conditions) {
+                    second += &format!(" · {}", names.condition(source).1);
+                }
+                (cut(names.topic(id), LETTERS), cut(&second, LETTERS + 6))
             }
             Node::Answer(id) => {
                 let Some((topic, answer)) = names.topics.answer(id) else {
@@ -733,7 +755,7 @@ impl Viewer<'_> {
             let field = TextEdit::singleline(&mut text)
                 .id(Id::new(("topics-graph-choice", &parent)))
                 .hint_text("What the player can say")
-                .desired_width(WIDTH - 45.0);
+                .desired_width(TEXT_WIDTH);
             let field = ui.add(field);
             if field.changed() {
                 self.menu.acts.push(Act::Write(parent.clone(), text));
@@ -749,18 +771,21 @@ impl Viewer<'_> {
             return;
         }
         let text = choice.map_or("", |it| it.text.shown(language)).trim();
-        let text = match text {
+        let mut text = match text {
             "" => RichText::new("write a choice")
                 .italics()
                 .color(ui.visuals().weak_text_color()),
             text => RichText::new(cut(text, LETTERS - 6)).color(color),
         };
-        let label = Label::new(text)
+        if self.selection.choice().as_ref() == Some(&parent) {
+            text = text.color(Color32::WHITE).background_color(SELECTED);
+        }
+        let label = Label::new(fitting(ui, text))
             .selectable(false)
             .sense(Sense::click_and_drag());
-        let label = ui.add(label.extend()).on_hover_cursor(CursorIcon::Text);
+        let label = ui.add(label).on_hover_cursor(CursorIcon::Text);
         self.rows
-            .push((answer.clone(), (self.to_global * label.rect.center()).y));
+            .push((parent.clone(), (self.to_global * label.rect.center()).y));
         if label.dragged_by(PointerButton::Primary) || label.drag_stopped_by(PointerButton::Primary)
         {
             ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
@@ -768,6 +793,7 @@ impl Viewer<'_> {
         }
         if label.clicked() {
             self.still_writing = Some(parent.clone());
+            self.menu.acts.push(Act::Choose(parent.clone()));
         }
         label.context_menu(|ui| {
             let hint = "Replies that nothing else leads to go as well";
@@ -857,18 +883,25 @@ impl SnarlViewer<Shown> for Viewer<'_> {
             }
             _ => {}
         }
+        if let Some(wheel) = self.wheel.take() {
+            wheel.zoom(to_global, SCALES);
+        }
         self.to_global = *to_global;
     }
 
     fn final_node_rect(&mut self, id: NodeId, rect: Rect, ui: &mut Ui, view: &mut Snarl<Shown>) {
         let node = view[id].node.clone();
         let rect = self.to_global * rect;
-        // Any place of a node will do, not only its name.
+        // Any place of a node will do, not only its name. The second click of
+        // two can find another node here.
         let click = ui.input(|input| {
             let pointer = &input.pointer;
-            pointer.interact_pos().filter(|_| pointer.primary_clicked())
+            let first = !pointer.button_double_clicked(PointerButton::Primary);
+            let pos = pointer.interact_pos();
+            pos.filter(|_| pointer.primary_clicked() && first)
         });
         if let Some(pos) = click
+            && !matches!(self.menu.acts.last(), Some(Act::Choose(_)))
             && rect.contains(pos)
             && is_over(ui, self.canvas, pos)
         {
@@ -887,7 +920,7 @@ impl SnarlViewer<Shown> for Viewer<'_> {
     ) -> Frame {
         let node = &view[id].node;
         if self.selected.as_ref() == Some(node) {
-            default.fill(Color32::from_rgb(35, 75, 110))
+            default.fill(SELECTED)
         } else if self.is_chosen(node) {
             default.fill(Color32::from_rgb(38, 54, 70))
         } else {
@@ -912,8 +945,8 @@ impl SnarlViewer<Shown> for Viewer<'_> {
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 1.0;
             let line = |ui: &mut Ui, text: RichText| {
-                let label = Label::new(text).selectable(false).sense(Sense::click());
-                ui.add(label.extend())
+                let label = Label::new(fitting(ui, text));
+                ui.add(label.selectable(false).sense(Sense::click()))
             };
             let first = line(ui, RichText::new(first).color(color));
             let second = line(ui, RichText::new(second).small().color(weak));

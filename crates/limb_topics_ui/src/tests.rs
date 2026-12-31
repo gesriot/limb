@@ -429,21 +429,38 @@ fn the_tree_unfolds_replies_and_shows_a_loop_once() -> Tested {
         let rows = desk.editor.rows(&desk.topics, &desk.catalog);
         rows.iter().map(|row| row.depth).collect::<Vec<_>>()
     };
-    assert_eq!(rows(&mut desk), [0, 0]);
+    // The topic is above its answers.
+    assert_eq!(rows(&mut desk), [0, 1, 1]);
     desk.press(Modifiers::NONE, Key::ArrowRight);
-    assert_eq!(rows(&mut desk), [0, 1, 2, 0]);
+    assert_eq!(rows(&mut desk), [0, 1, 2, 3, 1]);
+    // The next one is the choice, and below it the reply.
+    desk.press(Modifiers::NONE, Key::ArrowDown);
+    let choice = desk.editor.selection.choice();
+    assert_eq!(choice, Some((one.clone(), "c1".to_owned())));
     desk.press(Modifiers::NONE, Key::ArrowDown);
     assert_eq!(desk.editor.selection.main(), Some(two.as_str()));
+    assert_eq!(desk.editor.selection.choice(), None);
     desk.press(Modifiers::NONE, Key::ArrowRight);
-    assert_eq!(rows(&mut desk), [0, 1, 2, 3, 4, 3, 4, 0]);
-    // The arrows lead to the list of topics and back.
+    let all = [0, 1, 2, 3, 4, 5, 4, 5, 1];
+    assert_eq!(rows(&mut desk), all);
+    // Whoever comes to a topic sees everything in it.
+    desk.editor.answer_tree.fold(&one, false);
+    assert_eq!(rows(&mut desk), [0, 1, 1]);
+    desk.go("lighthouse", 0);
     desk.go("harbor", 2);
+    assert_eq!(rows(&mut desk), all);
+    // The arrows lead to the list of topics and back.
     desk.press(Modifiers::NONE, Key::ArrowLeft);
     desk.press(Modifiers::NONE, Key::ArrowDown);
     assert_eq!(desk.editor.topic, "lighthouse");
     desk.press(Modifiers::NONE, Key::ArrowUp);
+    assert_eq!(desk.editor.topic, "harbor");
+    assert!(desk.editor.on_topic());
     desk.press(Modifiers::NONE, Key::ArrowRight);
-    desk.press(Modifiers::NONE, Key::ArrowDown);
+    desk.press(Modifiers::NONE, Key::ArrowRight);
+    for _ in 0..3 {
+        desk.press(Modifiers::NONE, Key::ArrowDown);
+    }
     assert_eq!(desk.editor.selection.main(), Some(two.as_str()));
     // A reply that is copied stands next to the first one.
     desk.press(Modifiers::COMMAND, Key::D);
@@ -575,7 +592,12 @@ fn choices_are_written_and_ordered_in_the_graph() -> Tested {
         right - vec2(50.0, 0.0)
     };
     let (from, to) = (row(&mut desk, "Who?"), row(&mut desk, "Why?"));
-    desk.drag(from, to - vec2(0.0, 6.0));
+    desk.drag(from, to);
+    assert_eq!(choices(&desk), "Who? Why? Bye!");
+    // Let go on a row, a choice takes its place, also on the way down.
+    desk.drag(to, from);
+    assert_eq!(choices(&desk), "Why? Bye! Who?");
+    desk.editor.undo(&mut desk.topics);
     assert_eq!(choices(&desk), "Who? Why? Bye!");
     desk.editor.undo(&mut desk.topics);
     assert_eq!(choices(&desk), "Why? Bye! Who?");
@@ -1052,6 +1074,7 @@ fn the_fields_of_a_menu_can_be_written() -> Tested {
     assert_eq!(desk.topics.args["speaker"], "speaker.name");
     desk.press(Modifiers::NONE, Key::Escape);
 
+    desk.editor.turn_to_topic("harbor");
     desk.click_text("Forms");
     // The first one is the language of the answer.
     let place = desk.find_text("en", 1) + vec2(0.0, 30.0);
@@ -1059,5 +1082,197 @@ fn the_fields_of_a_menu_can_be_written() -> Tested {
     desk.frame(vec![Event::Text("harbors".into())]);
     let harbor = desk.topics.topic("harbor").ok_or("no topic")?;
     assert_eq!(harbor.forms.get("en"), "harbors");
+    Ok(())
+}
+
+#[test]
+fn a_topic_itself_can_be_selected_and_has_settings() -> Tested {
+    let mut desk = Desk::new()?;
+    let node = Node::Topic("lighthouse".into());
+    desk.click_in("lists", "old lighthouse");
+    // It is active everywhere, and none of its answers is.
+    assert!(desk.editor.on_topic());
+    assert_eq!(desk.editor.selection.main(), None);
+    assert_eq!(desk.editor.graph.selected, Some(node.clone()));
+    // Every answer is linked to it at once.
+    assert_eq!(desk.editor.graph.places.len(), 4);
+    assert!(desk.shows("Answer 3"));
+    // Conditions are shared by all answers.
+    desk.click_text("+ Condition");
+    desk.click_text("Fact");
+    let conditions = |desk: &Desk| {
+        let topic = desk.topics.topic("lighthouse");
+        topic.map_or(Vec::new(), |topic| topic.conditions.clone())
+    };
+    assert_eq!(conditions(&desk), ["fact(\"light.stage\") >= 0"]);
+    let role = desk.find_text("any", 1);
+    desk.click(role);
+    desk.click_in("conditions", "guard");
+    desk.press(Modifiers::NONE, Key::Escape);
+    assert_eq!(conditions(&desk)[1], "speaker.role == \"guard\"");
+    assert!(desk.shows("topic · light.stage ≥ 0 · guard"));
+    // Bram is a guard, and Mira could say only what is not for all.
+    desk.click_in("second", "NPC");
+    assert_eq!(desk.related(), ["person Bram 2"]);
+    desk.click_in("second", "Dialogue");
+    // A click on its node comes back from an answer, and so does a step.
+    desk.click_text("+ Answer");
+    assert_eq!(desk.list(), ("one two three ".into(), Some(3)));
+    desk.click_text("Arrange");
+    let place = desk.editor.graph.places[&node];
+    desk.click(place.left_top() + vec2(30.0, 14.0));
+    assert!(desk.editor.on_topic());
+    for _ in 0..3 {
+        desk.editor.undo(&mut desk.topics);
+    }
+    assert_eq!(conditions(&desk), Vec::<String>::new());
+    assert!(desk.editor.on_topic());
+    assert_eq!(desk.editor.undo_label(), None);
+    Ok(())
+}
+
+#[test]
+fn topics_unfold_like_folders() -> Tested {
+    let mut desk = Desk::new()?;
+    let [one, two, _] = desk.ids("lighthouse");
+    desk.lead(&one, "Why?", Target::Answer(two.clone()));
+    desk.lead(&one, "Bye.", Target::Topic("harbor".into()));
+    desk.topics.edit_answer(&two, |answer| answer.reply = true);
+    desk.editor.refresh();
+    let inside = |desk: &mut Desk, text: &str| {
+        let texts = desk.texts();
+        let shown = |(it, rect): &&(String, Rect)| it == text && rect.right() < 232.0;
+        texts.iter().find(shown).map(|(_, rect)| rect.center())
+    };
+    let sign = |desk: &mut Desk, text: &str| {
+        let texts = desk.texts();
+        let mut texts = texts.iter().filter(|(_, rect)| rect.right() < 232.0);
+        let found = texts.find(|(it, _)| it == text);
+        found.map_or(Pos2::ZERO, |(_, rect)| rect.left_center() - vec2(13.0, 0.0))
+    };
+    let first = "one: harbor and old lighthouse";
+    assert_eq!(inside(&mut desk, first), None);
+    let plus = sign(&mut desk, "old lighthouse");
+    desk.click(plus);
+    // Unfolding selects nothing.
+    assert_eq!(desk.editor.topic, "harbor");
+    assert!(inside(&mut desk, first).is_some());
+    assert_eq!(inside(&mut desk, "\"Why?\""), None);
+    let plus = sign(&mut desk, first);
+    desk.click(plus);
+    // What is inside can be selected as well.
+    let place = inside(&mut desk, first).ok_or("no answer")?;
+    desk.click(place);
+    assert_eq!(desk.editor.topic, "lighthouse");
+    assert_eq!(desk.editor.selection.main(), Some(one.as_str()));
+    let place = inside(&mut desk, "\"Bye.\"").ok_or("no choice")?;
+    desk.click(place);
+    let bye = (one.clone(), "c2".to_owned());
+    assert_eq!(desk.editor.selection.choice(), Some(bye));
+    assert_eq!(desk.editor.graph.selected, Some(Node::Answer(one.clone())));
+    // The keys mean the choice now, not its answer.
+    desk.press(Modifiers::ALT, Key::ArrowUp);
+    assert_eq!(desk.answer().choices[0].text.get("en"), "Bye.");
+    desk.press(Modifiers::NONE, Key::Delete);
+    assert_eq!(desk.answer().choices.len(), 1);
+    assert_eq!(desk.editor.selection.choice(), None);
+    assert_eq!(desk.editor.selection.main(), Some(one.as_str()));
+    // Down to the choice and its reply, and all the way back.
+    desk.press(Modifiers::NONE, Key::ArrowDown);
+    desk.press(Modifiers::NONE, Key::ArrowDown);
+    assert_eq!(desk.editor.selection.main(), Some(two.as_str()));
+    for _ in 0..3 {
+        desk.press(Modifiers::NONE, Key::ArrowUp);
+    }
+    assert!(desk.editor.on_topic());
+    assert_eq!(desk.editor.topic, "lighthouse");
+    desk.press(Modifiers::NONE, Key::ArrowLeft);
+    assert_eq!(inside(&mut desk, first), None);
+    Ok(())
+}
+
+#[test]
+fn the_wheel_zooms_the_graph_and_fingers_move_it() -> Tested {
+    let mut desk = Desk::new()?;
+    let node = Node::Topic("harbor".into());
+    desk.click_text("Arrange");
+    let turn = |desk: &mut Desk, phase, lines: f32| {
+        let wheel = Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: vec2(0.0, lines),
+            phase,
+            modifiers: Modifiers::NONE,
+        };
+        desk.frame(vec![wheel]);
+        for _ in 0..30 {
+            desk.frame(Vec::new());
+        }
+        let graph = &desk.editor.graph;
+        (graph.places[&node], graph.to_global.scaling)
+    };
+    let (before, scale) = turn(&mut desk, egui::TouchPhase::Move, 0.0);
+    let pointer = before.left_top();
+    desk.frame(vec![Event::PointerMoved(pointer)]);
+    let (nearer, larger) = turn(&mut desk, egui::TouchPhase::Move, 1.0);
+    assert!(larger > scale * 1.15, "{scale} {larger}");
+    // What is under the pointer stays.
+    assert!((nearer.min - before.min).length() < 1.0);
+    assert!(nearer.width() > before.width() * 1.15);
+    let (_, back) = turn(&mut desk, egui::TouchPhase::Move, -1.0);
+    assert!((back - scale).abs() < 0.01);
+    // It stops at both ends.
+    assert_eq!(turn(&mut desk, egui::TouchPhase::Move, 50.0).1, 1.5);
+    assert_eq!(turn(&mut desk, egui::TouchPhase::Move, -90.0).1, 0.2);
+    // Two fingers on a trackpad begin, and then they move the graph.
+    let (still, small) = turn(&mut desk, egui::TouchPhase::Start, 0.0);
+    let (moved, same) = turn(&mut desk, egui::TouchPhase::Move, 1.0);
+    assert_eq!(small, same);
+    assert!(moved.top() > still.top() + 30.0);
+    // Over a list the wheel is not for the graph.
+    turn(&mut desk, egui::TouchPhase::End, 0.0);
+    desk.frame(vec![Event::PointerMoved(pos2(100.0, 200.0))]);
+    assert_eq!(turn(&mut desk, egui::TouchPhase::Move, 5.0).1, same);
+    Ok(())
+}
+
+#[test]
+fn whoever_has_nothing_to_say_has_an_empty_graph() -> Tested {
+    let mut desk = Desk::new()?;
+    let mira = desk.catalog.people.get_mut("Mira").ok_or("nobody")?;
+    mira.elsewhere = true;
+    desk.editor.refresh();
+    desk.click_in("lists", "NPC");
+    desk.click_in("lists", "Mira");
+    assert!(desk.shows("They have nothing to say yet"));
+    assert!(desk.editor.graph.places.is_empty());
+    desk.click_in("lists", "Bram");
+    assert!(!desk.editor.graph.places.is_empty());
+    Ok(())
+}
+
+/// Letters differ in width, and the columns of the graph do not.
+#[test]
+fn nodes_with_wide_letters_stay_in_their_columns() -> Tested {
+    let desk = &mut Desk::new()?;
+    let [one, two, _] = desk.ids("harbor");
+    let wide = "ШИРОКАЯ ЩЕДРАЯ МАШИНА ЖЕЛЕЗНОЙ ДОРОГИ";
+    desk.topics.edit_topic("harbor", |topic| {
+        topic.name = Text::new("en", wide);
+        for answer in &mut topic.answers {
+            answer.text = Text::new("en", wide);
+            answer.conditions = vec!["speaker.role == \"ШИРОКАЯ ЩЕДРАЯ МАШИНА\"".into()];
+        }
+    });
+    desk.lead(&one, wide, Target::Answer(two.clone()));
+    desk.go("harbor", 0);
+    desk.click_text("Whole topic");
+    desk.click_text("Arrange");
+    let graph = &desk.editor.graph;
+    assert!(graph.places.len() >= 4);
+    for (node, rect) in &graph.places {
+        let width = rect.width() / graph.to_global.scaling;
+        assert!(width <= crate::graph::WIDTH, "{node:?}: {width}");
+    }
+    assert!(desk.shows("ШИРОКАЯ") && desk.shows("…"));
     Ok(())
 }

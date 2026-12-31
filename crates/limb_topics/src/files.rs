@@ -438,6 +438,7 @@ mod tests {
         let topic = Topic {
             name,
             forms: Text::new("ru", "старого маяка\nстарому маяку"),
+            conditions: vec!["time.hour >= 6".into()],
             ..Topic::default()
         };
         topics.add_topic("lighthouse", topic)?;

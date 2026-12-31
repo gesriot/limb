@@ -53,9 +53,10 @@ impl Editor {
             return;
         };
         // The fields show the first thing they say.
+        let topic = topics.topic(&self.topic);
         if self
             .answer(topics)
-            .is_some_and(|answer| person.could_say(answer))
+            .is_some_and(|answer| person.could_say(topic, answer))
         {
             return;
         }
@@ -64,8 +65,11 @@ impl Editor {
         let all = greeting
             .chain(topics.of(Kind::Topic))
             .chain(topics.of(Kind::Call));
-        let answers = all.flat_map(|(id, topic)| topic.answers.iter().map(move |it| (id, it)));
-        let mut said = answers.filter(|(_, it)| !it.reply && person.could_say(it));
+        let mut said = all.filter_map(|(id, topic)| {
+            let mut answers = topic.answers.iter();
+            let found = answers.find(|it| !it.reply && person.could_say(Some(topic), it))?;
+            Some((id, found))
+        });
         if let Some((topic, answer)) = said.next() {
             self.choose_topic(topic);
             self.selection.only(&answer.id);

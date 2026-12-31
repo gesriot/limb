@@ -192,6 +192,9 @@ impl Checker<'_> {
             };
             found.push((Severity::Warning, message.to_owned()));
         }
+        for condition in &topic.conditions {
+            self.expression(condition, Some(FactType::Bool), &mut found);
+        }
         if topic.kind != Kind::Topic {
             return found;
         }
@@ -559,6 +562,19 @@ mod tests {
             assert!(message.contains(part), "{part}: {message}");
         }
         Ok(())
+    }
+
+    #[test]
+    fn mistakes_in_the_conditions_of_a_topic_are_found() {
+        let mut topics = Topics::default();
+        topics.edit_topic(GREETING, |topic| {
+            topic.answers = vec![said("hello")];
+            topic.conditions = vec!["fact(\"rang\")".into()];
+        });
+        let problems = check(&topics, &Catalog::default());
+        let found = problems.iter().find(|it| it.message.contains("rang"));
+        let place = found.map(|it| (it.topic.as_str(), it.answer.as_deref()));
+        assert_eq!(place, Some((GREETING, None)));
     }
 
     #[test]

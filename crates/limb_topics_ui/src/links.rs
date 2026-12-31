@@ -50,6 +50,7 @@ pub enum Pin {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Act {
     Select(Node),
+    Choose(Parent),
     /// Show it in the lists.
     Go(Node),
     Link(Node, Pin, Node),
@@ -74,11 +75,13 @@ pub enum Act {
     DeleteChoice(Parent),
 }
 
-/// The place closest to a pointer: something dragged lands there.
-pub fn nearest(places: &[f32], pointer: f32) -> usize {
-    let far = |at: &usize| (places[*at] - pointer).abs();
-    let best = (0..places.len()).min_by(|a, b| far(a).total_cmp(&far(b)));
-    best.unwrap_or_default()
+/// Before which row a dragged one lands: it takes the place of the row under
+/// the pointer. The rows are given by their edges.
+pub fn landing(edges: &[f32], from: usize, pointer: f32) -> usize {
+    let rows = edges.len().saturating_sub(1);
+    let under = edges.iter().skip(1).filter(|edge| **edge < pointer).count();
+    let under = under.min(rows.saturating_sub(1));
+    under + usize::from(under > from)
 }
 
 /// Whether a script asks for this answer. That is no conversation.
@@ -237,6 +240,10 @@ impl Editor {
         self.refusal = None;
         match act {
             Act::Select(node) => self.select_node(topics, node),
+            Act::Choose(choice) => {
+                self.select_node(topics, Node::Answer(choice.0.clone()));
+                self.select_choice(choice);
+            }
             Act::Frame(nodes) => self.select_nodes(topics, nodes),
             Act::Write((answer, choice), text) => {
                 let language = self.language.clone();
@@ -318,6 +325,11 @@ impl Editor {
                     let topic = topic.to_owned();
                     self.turn_to(topics, &topic, &id);
                 }
+            }
+            Node::Topic(id) if self.section == Section::Dialogue => {
+                self.focus = crate::Focus::Tree;
+                self.answer_tree.scroll = true;
+                self.turn_to_topic(&id);
             }
             Node::Entry(key) if self.graph_about() == Section::Journal => {
                 self.choose_entry(topics, &key);

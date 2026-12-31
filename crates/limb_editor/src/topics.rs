@@ -487,6 +487,8 @@ mod tests {
         let shown = frame(Vec::new());
         assert!(shown.says("Save Topics") && shown.says("You again"));
 
+        // The topic itself is chosen at first, and its answers are below it.
+        frame(press(Key::ArrowDown, Modifiers::NONE));
         frame(press(Key::Delete, Modifiers::NONE));
         assert!(
             !frame(Vec::new()).says("Halt!"),

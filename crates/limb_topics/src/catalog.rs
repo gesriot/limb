@@ -16,7 +16,7 @@ use limb_scene::{
 };
 use ron::Value;
 
-use crate::{Answer, Keys, Speakers, Topics, Wanted, files, fluent::Messages};
+use crate::{Answer, Keys, Speakers, Topic, Topics, Wanted, files, fluent::Messages};
 
 /// The script property that makes somebody out of an entity.
 const NAME: &str = "name";
@@ -38,9 +38,10 @@ pub struct Person {
 }
 
 impl Person {
-    /// Whether an answer of the open file fits this person.
-    pub fn could_say(&self, answer: &Answer) -> bool {
-        self.says(&Wanted::new(answer))
+    /// Whether an answer of the open file fits this person. The topic is None
+    /// when it is known to fit them.
+    pub fn could_say(&self, topic: Option<&Topic>, answer: &Answer) -> bool {
+        self.says(&Wanted::new(topic, answer))
     }
 
     pub fn says(&self, wanted: &Wanted) -> bool {
@@ -490,7 +491,7 @@ mod tests {
         let open = |file: &str| -> Result<Vec<bool>, Box<dyn std::error::Error>> {
             let catalog = catalog.clone().without(&file.parse()?);
             let people = catalog.people.values();
-            Ok(people.map(|it| it.could_say(&anybody)).collect())
+            Ok(people.map(|it| it.could_say(None, &anybody)).collect())
         };
         assert_eq!(open("topics/smith.topics.ron")?, [false, false, true]);
         assert_eq!(open("topics/new.topics.ron")?, [true; 3]);

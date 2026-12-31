@@ -408,7 +408,7 @@ mod tests {
             let answer = answer("a", "", conditions);
             let people = catalog.people.iter();
             people
-                .filter(|(_, person)| crate::could_say(&answer, &person.props))
+                .filter(|(_, person)| person.could_say(None, &answer))
                 .map(|(name, _)| name.clone())
                 .collect()
         };
@@ -420,6 +420,43 @@ mod tests {
         assert_eq!(who(&["speaker.guild == \"none\""]), Vec::<String>::new());
         assert_eq!(who(&["mem.trust > 5"]).len(), 2);
         assert_eq!(who(&["((("]).len(), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn a_whole_topic_can_have_conditions() -> Result<(), Box<dyn std::error::Error>> {
+        let catalog = town()?;
+        let mut topics = story()?;
+        topics.edit_topic("bell", |topic| {
+            topic.conditions = vec!["speaker.role == \"ringer\"".into(), "not mem.met".into()];
+        });
+        let topic = topics.topic("bell").ok_or("no topic")?.clone();
+        let answers = |id: &str| topic.answers.iter().find(|it| it.id == id);
+        let library = Library::new(topics.clone(), "en");
+        let mut game = Simulation::default();
+        let can_ask = |game: &Simulation| library.answers(&game.host(&catalog), "bell");
+        // Bram is no ringer, although the last answer is for anybody.
+        game.meet(&catalog, "Bram");
+        assert!(!can_ask(&game));
+        let bye = answers("bye").ok_or("no answer")?;
+        assert!(!catalog.people["Bram"].could_say(Some(&topic), bye));
+        assert!(catalog.people["Mira"].could_say(Some(&topic), bye));
+        game.meet(&catalog, "Mira");
+        assert!(can_ask(&game));
+        // What the topic asks for can change while a reply is on its way.
+        let (mut talk, line) = library.greet(&game.host(&catalog)).ok_or("no greeting")?;
+        let host = game.host(&catalog);
+        assert!(talk.ask(&library, &host, "bell").is_some());
+        game.carry_out(&catalog, &line);
+        assert!(!can_ask(&game));
+        let line = talk.choose(&library, &game.host(&catalog), "yes");
+        assert_eq!(line.map(|line| line.answer.id).as_deref(), Some("thanks"));
+        let thanks = answers("thanks").ok_or("no answer")?;
+        assert!(catalog.people["Bram"].could_say(Some(&topic), thanks));
+        // A condition that cannot be read keeps everybody away.
+        topics.edit_topic("bell", |topic| topic.conditions = vec!["(((".into()]);
+        let library = Library::new(topics, "en");
+        assert!(!library.answers(&Simulation::default().host(&catalog), "bell"));
         Ok(())
     }
 }

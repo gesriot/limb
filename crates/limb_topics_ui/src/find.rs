@@ -51,6 +51,9 @@ fn find(topics: &Topics, query: &str) -> Vec<Found> {
         } else if let Some(name) = in_text(&topic.name) {
             add(None, name);
         }
+        for source in topic.conditions.iter().filter(|it| in_line(it)) {
+            add(None, one_line(source));
+        }
         for answer in &topic.answers {
             let own = answer.id == query;
             if own || in_text(&answer.text).is_some() {

@@ -12,7 +12,7 @@ use crate::{
     Editor, Part,
     describe::Names,
     fields::label,
-    links::{Act, LinkMenu, Node, Pin, nearest},
+    links::{Act, LinkMenu, Node, Pin, landing},
     pick::{Choice, Pick},
     when::{choices, expression_ui, subject_names, value_ui},
 };
@@ -285,16 +285,18 @@ impl Editor {
         let mut added = None;
         let mut dragged = None;
         let mut tops = Vec::new();
+        let selected = self.selection.choice();
+        let show = std::mem::take(&mut self.show_choice);
         let mut menu = LinkMenu::new(self.names(topics, catalog), self.quests(topics, catalog));
         for (at, choice) in answer.choices.iter().enumerate() {
             let pin = Pin::Choice(choice.id.clone());
             tops.push(ui.cursor().top());
-            ui.horizontal(|ui| {
+            let row = ui.horizontal(|ui| {
                 let name = ui.scope(|ui| label(ui, "Choice")).response.rect;
                 let id = Id::new(("topics-choice-name", &answer.id, &choice.id));
                 let name = ui.interact(name, id, Sense::drag());
                 if name.dragged() || name.drag_stopped() {
-                    dragged = Some((choice.id.clone(), name.drag_stopped()));
+                    dragged = Some((at, name.drag_stopped()));
                 }
                 name.on_hover_cursor(CursorIcon::Grab)
                     .on_hover_text("Drag to put it higher or lower");
@@ -322,6 +324,14 @@ impl Editor {
                     gone = Some(choice.id.clone());
                 }
             });
+            if selected.as_ref().is_some_and(|(_, id)| *id == choice.id) {
+                let rect = row.response.rect;
+                let line = Stroke::new(3.0, ui.visuals().hyperlink_color);
+                ui.painter().vline(rect.left() - 5.0, rect.y_range(), line);
+                if show {
+                    row.response.scroll_to_me(None);
+                }
+            }
             for target in &choice.to {
                 ui.horizontal(|ui| {
                     label(ui, "");
@@ -341,12 +351,12 @@ impl Editor {
         }
         let mut acts = menu.acts;
         tops.push(ui.cursor().top());
-        if let Some((choice, dropped)) = dragged
+        if let Some((from, dropped)) = dragged
             && let Some(pos) = ui.input(|input| input.pointer.interact_pos())
         {
-            let place = nearest(&tops, pos.y);
+            let place = landing(&tops, from, pos.y);
             if dropped {
-                let choice = (answer.id.clone(), choice);
+                let choice = (answer.id.clone(), answer.choices[from].id.clone());
                 acts.push(Act::MoveChoice(choice, place));
             } else {
                 let line = Stroke::new(2.0, ui.visuals().hyperlink_color);

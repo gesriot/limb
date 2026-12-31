@@ -1,15 +1,20 @@
 //! Look and first view of a node graph, shared by the Dialogue and Blueprint tabs.
 
+use std::ops::RangeInclusive;
+
 use egui::{Pos2, Ui, emath::TSTransform};
 use egui_snarl::ui::{PinPlacement, SnarlStyle};
 
 const READABLE_ZOOM: f32 = 0.85;
+pub(crate) const SCALES: RangeInclusive<f32> = 0.2..=2.0;
 
 pub(crate) fn style() -> SnarlStyle {
     // Pins on the edge of a node leave its labels readable.
     SnarlStyle {
         pin_placement: Some(PinPlacement::Edge),
         pin_size: Some(9.0),
+        min_scale: Some(*SCALES.start()),
+        max_scale: Some(*SCALES.end()),
         ..SnarlStyle::new()
     }
 }

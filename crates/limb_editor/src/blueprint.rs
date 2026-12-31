@@ -18,6 +18,7 @@ use limb_scripting::{
     Blueprint, CompareOp, Link, NodeKind, NumericType, Pin, PinDirection, PinRef, PinType,
     StateVariable, Value, ValueType,
 };
+use limb_topics_ui::Wheel;
 
 use crate::graph_view;
 
@@ -350,6 +351,10 @@ impl BlueprintEditor {
                 dirty: &mut doc.dirty,
                 error: &mut self.error,
                 reading_start: graph_view::reading_start(ui, &salt, size),
+                wheel: Wheel::take(
+                    ui,
+                    egui::Rect::from_min_size(ui.next_widget_position(), size),
+                ),
             };
             SnarlWidget::new()
                 .style(graph_view::style())
@@ -498,6 +503,7 @@ struct GraphViewer<'a> {
     error: &'a mut Option<String>,
     /// Where to put the leftmost node when the graph is shown for the first time.
     reading_start: Option<Pos2>,
+    wheel: Option<Wheel>,
 }
 
 impl GraphViewer<'_> {
@@ -538,6 +544,9 @@ impl SnarlViewer<ViewNode> for GraphViewer<'_> {
                 .min_by(|(a, _), (b, _)| a.x.total_cmp(&b.x))
         {
             graph_view::zoom_to_readable(to_global, target, leftmost);
+        }
+        if let Some(wheel) = self.wheel.take() {
+            wheel.zoom(to_global, graph_view::SCALES);
         }
     }
 
@@ -841,6 +850,7 @@ mod tests {
             dirty: &mut doc.dirty,
             error: &mut error,
             reading_start: None,
+            wheel: None,
         };
         viewer.connect(
             &OutPin {
@@ -1001,6 +1011,7 @@ mod tests {
             dirty: &mut doc.dirty,
             error: &mut None,
             reading_start: Some(target),
+            wheel: None,
         };
         let mut transform = egui::emath::TSTransform::from_scaling(0.2);
         viewer.current_transform(&mut transform, &mut doc.view);

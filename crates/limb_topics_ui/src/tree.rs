@@ -1,4 +1,4 @@
-//! The answers of a topic, from the one that is tried first to the last. An
+//! A topic and its answers, from the one that is tried first to the last. An
 //! answer unfolds into its choices and the replies to them.
 
 use std::{
@@ -7,12 +7,12 @@ use std::{
 };
 
 use egui::{
-    Align2, Button, Color32, Key, Modifiers, Rect, ScrollArea, Sense, Shape, Stroke, TextFormat,
-    TextStyle, Ui, pos2,
+    Align2, Button, Color32, Key, Modifiers, Rect, ScrollArea, Sense, Stroke, StrokeKind,
+    TextFormat, TextStyle, Ui, pos2,
     text::{LayoutJob, TextWrapping},
     vec2,
 };
-use limb_topics::{Answer, Catalog, Keys, MoveTo, Target, Topics};
+use limb_topics::{Answer, Catalog, Keys, MoveTo, Target, Topic, Topics};
 
 use crate::{
     Editor, Focus, Part, Section, Version,
@@ -30,11 +30,14 @@ const LINE: f32 = 20.0;
 const INDENT: f32 = 14.0;
 const NUMBER: f32 = 24.0;
 
-/// Selected answers by their IDs. The main one fills the fields.
+/// Selected answers by their IDs. The main one fills the fields. When there is
+/// none, the topic itself is selected.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Selection {
     ids: BTreeSet<String>,
     main: Option<String>,
+    /// A choice of the main one, which is meant instead of the whole answer.
+    choice: Option<String>,
 }
 
 impl Selection {
@@ -45,6 +48,15 @@ impl Selection {
     pub fn only(&mut self, id: &str) {
         self.ids = BTreeSet::from([id.to_owned()]);
         self.main = Some(id.to_owned());
+        self.choice = None;
+    }
+
+    pub fn choice(&self) -> Option<Parent> {
+        self.main.clone().zip(self.choice.clone())
+    }
+
+    pub fn leave_choice(&mut self) {
+        self.choice = None;
     }
 
     /// The main one stays.
@@ -53,6 +65,7 @@ impl Selection {
     }
 
     fn toggle(&mut self, id: &str) {
+        self.choice = None;
         if self.ids.remove(id) {
             if self.main() == Some(id) {
                 self.main = self.ids.first().cloned();
@@ -87,7 +100,8 @@ pub enum Line {
     /// A place that is shown elsewhere.
     Link(Parent, Target),
     Head(String),
-    /// Heads that lead to their own lists.
+    /// Heads that lead to their own lists. Above its answers a topic is the
+    /// first of what can be selected.
     Topic(String),
     Quest(String),
     /// A journal entry by its key.
@@ -113,6 +127,8 @@ type Shown = (String, Option<String>, Version, u64);
 pub struct AnswerTree {
     rows: Cached<Shown, Vec<Row>>,
     homes: Cached<Version, BTreeMap<String, Parent>>,
+    /// The topic whose answers were unfolded when it was chosen.
+    entered: String,
     /// Answers that show their choices.
     unfolded: BTreeSet<String>,
     /// Counts changes of `unfolded`.
@@ -177,6 +193,23 @@ pub struct Builder<'a> {
 }
 
 impl Builder<'_> {
+    /// Everything somebody can answer about a topic.
+    pub fn topic(&mut self, topic: &Topic, depth: usize) {
+        let (replies, asked): (Vec<&Answer>, Vec<&Answer>) =
+            topic.answers.iter().partition(|answer| answer.reply);
+        for (number, answer) in asked.into_iter().enumerate() {
+            self.answer(answer, number, depth, None);
+        }
+        let lost = |answer: &&Answer| !self.homes.contains_key(&answer.id);
+        let lost: Vec<&Answer> = replies.into_iter().filter(lost).collect();
+        if !lost.is_empty() {
+            self.head(Line::Head("No choice leads here".to_owned()), depth);
+        }
+        for (number, answer) in lost.into_iter().enumerate() {
+            self.answer(answer, number, depth, None);
+        }
+    }
+
     pub fn head(&mut self, line: Line, depth: usize) {
         self.rows.push(Row {
             line,
@@ -227,6 +260,18 @@ impl Builder<'_> {
 }
 
 impl AnswerTree {
+    /// Whoever comes to a topic sees everything in it.
+    pub fn enter(&mut self, id: &str, topics: &Topics) {
+        if self.entered == id {
+            return;
+        }
+        id.clone_into(&mut self.entered);
+        let answers = topics.topic(id).into_iter().flat_map(|it| &it.answers);
+        for answer in answers.filter(|answer| !answer.choices.is_empty()) {
+            self.fold(&answer.id, true);
+        }
+    }
+
     /// Show or hide the choices of an answer. Returns whether that changed
     /// anything.
     pub fn fold(&mut self, id: &str, open: bool) -> bool {
@@ -263,22 +308,12 @@ impl Editor {
                 topics,
                 homes: &homes,
                 unfolded,
-                said: &|answer| person.is_none_or(|person| person.could_say(answer)),
+                said: &|answer| person.is_none_or(|person| person.could_say(topic, answer)),
                 rows: Vec::new(),
             };
-            let answers = topic.into_iter().flat_map(|topic| &topic.answers);
-            let (replies, asked): (Vec<&Answer>, Vec<&Answer>) =
-                answers.partition(|answer| answer.reply);
-            for (number, answer) in asked.into_iter().enumerate() {
-                builder.answer(answer, number, 0, None);
-            }
-            let lost = |answer: &&Answer| !homes.contains_key(&answer.id);
-            let lost: Vec<&Answer> = replies.into_iter().filter(lost).collect();
-            if !lost.is_empty() {
-                builder.head(Line::Head("No choice leads here".to_owned()), 0);
-            }
-            for (number, answer) in lost.into_iter().enumerate() {
-                builder.answer(answer, number, 0, None);
+            builder.head(Line::Topic(self.topic.clone()), 0);
+            if let Some(topic) = topic {
+                builder.topic(topic, 1);
             }
             builder.rows
         })
@@ -315,21 +350,12 @@ impl Editor {
 
     pub(crate) fn answers_ui(&mut self, ui: &mut Ui, topics: &mut Topics, catalog: &Catalog) {
         let rows = self.rows(topics, catalog);
-        let first = rows.iter().find_map(|row| match &row.line {
-            Line::Answer(id, ..) => Some(id),
-            _ => None,
-        });
-        if self.selection.main().is_none()
-            && let Some(first) = first
-        {
-            self.selection.only(first);
-        }
         let mut command = None;
         self.commands_ui(ui, topics, &rows, &mut command);
         let mut act = Act::default();
         let salt = self.topic.clone();
         self.tree_ui(ui, topics, catalog, (&salt, &rows), &mut act);
-        if first.is_none() && self.person.is_some() {
+        if self.person.is_some() && !rows.iter().any(|row| row.answer().is_some()) {
             ui.weak("This person has nothing to say here");
         }
         if let Some((id, open)) = act.fold {
@@ -337,6 +363,14 @@ impl Editor {
         }
         if let Some((id, modifiers)) = act.clicked {
             self.click_answer(&rows, &id, modifiers);
+        }
+        if let Some(choice) = act.choice {
+            self.focus = Focus::Tree;
+            self.select_choice(choice);
+        }
+        if let Some(Line::Topic(id)) = act.opened {
+            self.focus = Focus::Tree;
+            self.turn_to_topic(&id);
         }
         if let Some(target) = act.target {
             self.go_to_target(topics, &target);
@@ -358,23 +392,24 @@ impl Editor {
         let all = topic.map_or(0, |topic| topic.answers.len());
         ui.horizontal_wrapped(|ui| {
             let some = self.selection.main().is_some();
+            let answer = some && self.selection.choice().is_none();
             let mut button = |text: &str, hint: &str, enabled: bool, value| {
                 let button = ui.add_enabled(enabled, Button::new(text).small());
                 if button.on_hover_text(hint).clicked() {
                     *command = Some(value);
                 }
             };
-            let hint = "Ins. It goes above the selected one";
+            let hint = "Ins. It goes above the selected one, or under the selected choice";
             button("+ Answer", hint, true, Command::New);
             let hint = "Ctrl+D. It goes above the original";
-            button("Copy", hint, some, Command::Copy);
+            button("Copy", hint, answer, Command::Copy);
             let hint = "Del. Replies that nothing else leads to go as well";
             button("Delete", hint, some, Command::Delete);
             let (up, down) = (MoveTo::Up, MoveTo::Down);
             button("⬆", "Alt+Up. Alt+Home to the top", some, Command::Move(up));
             let hint = "Alt+Down. Alt+End to the bottom";
             button("⬇", hint, some, Command::Move(down));
-            let shown = rows.iter().any(|row| row.depth > 0);
+            let shown = rows.iter().any(|row| row.depth > 1);
             let inside = topic.is_some_and(|it| it.answers.iter().any(|it| !it.choices.is_empty()));
             let (text, hint) = match shown {
                 true => ("Fold", "Hide the choices of every answer"),
@@ -416,8 +451,7 @@ impl Editor {
             y += row.height() + gap;
         }
         tops.push(y);
-        let main = self.selection.main().map(str::to_owned);
-        let place = rows.iter().position(|row| row.answer() == main.as_deref());
+        let place = rows.iter().position(|row| self.is_active(row));
         let mut area = ScrollArea::vertical()
             .id_salt(("topics-tree", salt))
             .auto_shrink(false);
@@ -492,8 +526,13 @@ impl Editor {
                 ui.painter()
                     .text(place, Align2::LEFT_CENTER, text, small, weak);
             }
-            Line::Choice((answer, choice)) => {
+            Line::Choice(parent) => {
+                let (answer, choice) = parent;
                 let response = ui.interact(rect, id, Sense::click());
+                let selected = self.is_active(row);
+                if selected || response.hovered() {
+                    back(ui, rect, selected, response.hovered());
+                }
                 let found = names.topics.answer(answer);
                 let choice = found.and_then(|(_, answer)| answer.choice(choice));
                 let text = choice.map_or("", |choice| choice.text.shown(names.language));
@@ -501,7 +540,10 @@ impl Editor {
                     "" => EMPTY.to_owned(),
                     text => format!("\"{}\"", one_line(text)),
                 };
-                let color = Part::Who.color(ui);
+                let color = match selected {
+                    true => ui.visuals().selection.stroke.color,
+                    false => Part::Who.color(ui),
+                };
                 line(
                     ui,
                     rect.shrink2(vec2(4.0, 2.0)),
@@ -509,7 +551,7 @@ impl Editor {
                     TextStyle::Body,
                 );
                 if response.clicked() {
-                    act.clicked = Some((answer.clone(), Modifiers::NONE));
+                    act.choice = Some(parent.clone());
                 }
             }
             Line::Link(_, target) => {
@@ -527,6 +569,20 @@ impl Editor {
                 );
                 if response.on_hover_text("Go there").clicked() {
                     act.target = Some(target.clone());
+                }
+            }
+            Line::Topic(topic) if !self.is_related() => {
+                let response = ui.interact(rect, id, Sense::click());
+                let selected = self.is_active(row);
+                back(ui, rect, selected, response.hovered());
+                let color = match selected {
+                    true => ui.visuals().selection.stroke.color,
+                    false => ui.visuals().strong_text_color(),
+                };
+                let text = vec![(names.topic(topic).to_owned(), color)];
+                line(ui, rect.shrink2(vec2(6.0, 4.0)), text, TextStyle::Body);
+                if response.on_hover_text(topic).clicked() {
+                    act.opened = Some(row.line.clone());
                 }
             }
             Line::Topic(_) | Line::Quest(_) => {
@@ -582,7 +638,7 @@ impl Editor {
                 let response = ui.interact(rect, id, Sense::click());
                 back(ui, rect, false, response.hovered());
                 let sign = Rect::from_min_size(rect.min, vec2(NUMBER - 4.0, rect.height()));
-                if triangle(ui, sign, id.with("fold"), *open, weak) {
+                if fold_sign(ui, sign, id.with("fold"), *open, weak) {
                     act.fold = Some((folded_person(person), !open));
                 }
                 let name = names.catalog.person_name(names.language, person);
@@ -610,7 +666,8 @@ impl Editor {
                     false => Sense::click_and_drag(),
                 };
                 let response = ui.interact(rect, id, sense);
-                let selected = self.selection.contains(answer) && !(related && self.on_entry);
+                let instead = related && self.on_entry || self.selection.choice.is_some();
+                let selected = self.selection.contains(answer) && !instead;
                 back(ui, rect, selected, response.hovered());
                 let number = pos2(rect.left() + NUMBER - 6.0, rect.top() + 4.0);
                 let count = (row.number().unwrap_or_default() + 1).to_string();
@@ -627,7 +684,7 @@ impl Editor {
                         rect.min + vec2(4.0, 20.0),
                         vec2(NUMBER - 6.0, rect.height() - 20.0),
                     );
-                    if triangle(ui, sign, id.with("fold"), *open, color) {
+                    if fold_sign(ui, sign, id.with("fold"), *open, color) {
                         act.fold = Some((answer.clone(), !open));
                     }
                 }
@@ -664,6 +721,26 @@ impl Editor {
                 });
             }
         }
+    }
+
+    /// Whether this row is what the fields show.
+    pub(crate) fn is_active(&self, row: &Row) -> bool {
+        match &row.line {
+            Line::Topic(id) => self.on_topic() && self.topic == *id,
+            Line::Choice(parent) => self.selection.choice().as_ref() == Some(parent),
+            Line::Answer(id, ..) => {
+                self.selection.main() == Some(id) && self.selection.choice.is_none()
+            }
+            _ => false,
+        }
+    }
+
+    /// Select a choice, and with it the answer it belongs to.
+    pub(crate) fn select_choice(&mut self, (answer, choice): Parent) {
+        self.selection.only(&answer);
+        self.selection.choice = Some(choice);
+        self.show_choice = true;
+        self.refusal = None;
     }
 
     pub(crate) fn click_answer(&mut self, rows: &[Row], id: &str, modifiers: Modifiers) {
@@ -708,12 +785,29 @@ impl Editor {
         let homes = self.answer_tree.homes(topics, version);
         let main = self.selection.main().map(str::to_owned);
         let parent = main.as_ref().and_then(|main| homes.get(main).cloned());
+        if let Some((answer, choice)) = self.selection.choice() {
+            match command {
+                Command::New => {
+                    let reply = Answer::default();
+                    let parent = Some((answer, choice));
+                    let added = self.insert(topics, "New Answer", None, parent, reply);
+                    self.write(topics, added);
+                }
+                Command::Copy => {}
+                Command::Delete => self.edit_all(topics, "Remove Choice", None, |topics| {
+                    topics.remove_choice(&answer, &choice);
+                }),
+                Command::Move(to) => self.edit_all(topics, "Move Choice", None, |topics| {
+                    topics.move_choice(&answer, &choice, to);
+                }),
+            }
+            self.answer_tree.scroll = true;
+            return;
+        }
         match command {
             Command::New => {
                 let added = self.insert(topics, "New Answer", main, parent, Answer::default());
-                let field = added.as_ref().map(|id| text_field(id, &self.language));
-                self.new_field = field;
-                self.select(topics, added);
+                self.write(topics, added);
             }
             Command::Copy => {
                 if let Some(answer) = self.answer(topics).cloned() {
@@ -742,6 +836,18 @@ impl Editor {
             }
         }
         self.answer_tree.scroll = true;
+    }
+
+    /// Add an answer to the topic that is selected.
+    pub(crate) fn add_answer(&mut self, topics: &mut Topics) {
+        self.command(topics, Command::New);
+    }
+
+    /// Select an answer that was just added. Its text can be typed at once.
+    fn write(&mut self, topics: &Topics, added: Option<String>) {
+        let field = added.as_ref().map(|id| text_field(id, &self.language));
+        self.new_field = field;
+        self.select(topics, added);
     }
 
     /// Put an answer above another one, into the same list.
@@ -798,7 +904,10 @@ impl Editor {
         let step = i32::from(pressed(Key::ArrowDown)) - i32::from(pressed(Key::ArrowUp));
         match self.section {
             Section::Dialogue if self.focus == Focus::List => {
-                return self.topic_keys(ui, topics, catalog);
+                self.topic_list_keys(ui, step, topics, catalog);
+                if self.on_topic() {
+                    return self.topic_keys(ui, topics);
+                }
             }
             Section::People if self.focus == Focus::List => {
                 return self.people_keys(step, topics, catalog);
@@ -829,27 +938,63 @@ impl Editor {
         if let Some(command) = command.filter(|it| matches!(it, Command::New) || some) {
             self.command(topics, command);
         }
-        if modifiers.alt {
+        if modifiers.alt || self.focus == Focus::List {
             return;
         }
-        if let Some(main) = self.selection.main().map(str::to_owned) {
-            if pressed(Key::ArrowRight) {
+        if pressed(Key::ArrowRight) {
+            if let Some(main) = self.selection.main().map(str::to_owned) {
                 self.answer_tree.fold(&main, true);
-            } else if pressed(Key::ArrowLeft) && !self.answer_tree.fold(&main, false) {
+            }
+        } else if pressed(Key::ArrowLeft) {
+            let main = self.selection.main().map(str::to_owned);
+            match (main, self.selection.choice()) {
+                (Some(answer), Some(_)) => self.selection.only(&answer),
+                (Some(answer), None) if self.answer_tree.fold(&answer, false) => {}
                 // There is nothing to fold, so the list is next.
-                self.focus = Focus::List;
+                _ => self.focus = Focus::List,
             }
         }
         if step != 0 {
             let rows = self.rows(topics, catalog);
-            let ids: Vec<&str> = rows.iter().filter_map(Row::answer).collect();
-            let main = self.selection.main();
-            let row = ids.iter().position(|id| Some(*id) == main);
-            let next = row.map_or(0, |row| row.saturating_add_signed(step as isize));
-            if let Some(id) = ids.get(next) {
-                self.click_answer(&rows, id, Modifiers::NONE);
+            if let Some(line) = self.near(rows.iter(), step) {
+                self.select_line(topics, line);
                 self.answer_tree.scroll = true;
             }
+        }
+    }
+
+    /// The next row above or below that can be selected.
+    pub(crate) fn near<'r>(
+        &self,
+        rows: impl Iterator<Item = &'r Row>,
+        step: i32,
+    ) -> Option<&'r Line> {
+        let rows = rows.filter(|row| {
+            let line = &row.line;
+            matches!(line, Line::Topic(_) | Line::Choice(_) | Line::Answer(..))
+        });
+        let rows: Vec<&Row> = rows.collect();
+        let at = rows.iter().position(|row| self.is_active(row));
+        let next = at.map_or(0, |at| at.saturating_add_signed(step as isize));
+        rows.get(next).map(|row| &row.line)
+    }
+
+    /// Fill the fields with a topic, an answer or a choice.
+    pub(crate) fn select_line(&mut self, topics: &Topics, line: &Line) {
+        match line {
+            Line::Topic(id) => self.turn_to_topic(id),
+            Line::Answer(answer, ..) | Line::Choice((answer, _)) => {
+                if let Some((topic, _)) = topics.answer(answer) {
+                    self.choose_topic(topic);
+                    self.on_entry = false;
+                    self.refusal = None;
+                    self.select(topics, Some(answer.clone()));
+                }
+                if let Line::Choice(choice) = line {
+                    self.select_choice(choice.clone());
+                }
+            }
+            _ => {}
         }
     }
 }
@@ -859,6 +1004,7 @@ impl Editor {
 pub struct Act {
     command: Option<Command>,
     pub clicked: Option<(String, Modifiers)>,
+    pub choice: Option<Parent>,
     pub fold: Option<(String, bool)>,
     pub target: Option<Target>,
     /// A head, an entry or a person that was clicked.
@@ -940,24 +1086,26 @@ fn neighbour(
         .or_else(|| Some(parent.as_ref()?.0.clone()))
 }
 
-fn triangle(ui: &Ui, rect: Rect, id: egui::Id, open: bool, color: Color32) -> bool {
+/// A box with a plus or a minus, as folders have it.
+pub fn fold_sign(ui: &Ui, rect: Rect, id: egui::Id, open: bool, color: Color32) -> bool {
     let response = ui.interact(rect, id, Sense::click());
     response.widget_info(|| {
-        let name = if open { "Fold answer" } else { "Unfold answer" };
+        let name = if open { "Fold" } else { "Unfold" };
         egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name)
     });
-    let center = rect.center();
-    let points = match open {
-        true => [vec2(-4.5, -2.5), vec2(4.5, -2.5), vec2(0.0, 3.5)],
-        false => [vec2(-2.5, -4.5), vec2(3.5, 0.0), vec2(-2.5, 4.5)],
-    };
-    let points = points.map(|point| center + point).to_vec();
     let color = match response.hovered() {
         true => ui.visuals().strong_text_color(),
         false => color,
     };
-    let shape = Shape::convex_polygon(points, color, Stroke::NONE);
-    ui.painter().add(shape);
+    let center = rect.center().round();
+    let line = Stroke::new(1.0, color);
+    let paint = ui.painter();
+    let sign = Rect::from_center_size(center, vec2(11.0, 11.0));
+    paint.rect_stroke(sign, 1.0, line, StrokeKind::Middle);
+    paint.hline(center.x - 3.0..=center.x + 3.0, center.y, line);
+    if !open {
+        paint.vline(center.x, center.y - 3.0..=center.y + 3.0, line);
+    }
     response.clicked()
 }
 

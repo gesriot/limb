@@ -8,18 +8,22 @@ use crate::Editor;
 
 impl Editor {
     pub(crate) fn people_ui(&mut self, ui: &mut Ui, topics: &Topics, catalog: &Catalog) {
-        let Some(answer) = self.answer(topics) else {
+        let main = self.selection.main().map(str::to_owned);
+        if main.is_none() && !self.on_topic() {
             ui.weak("Choose an answer to see who could say it");
             return;
-        };
-        let key = (Some(answer.id.clone()), self.version());
-        let people = self.said_by.get(key, || {
+        }
+        let key = (self.topic.clone(), main, self.version());
+        let mut said_by = std::mem::take(&mut self.said_by);
+        let people = said_by.get(key, || {
+            let wanted = self.wanted(topics);
             let people = catalog.people.iter();
             people
-                .filter(|(_, person)| person.could_say(answer))
+                .filter(|(_, person)| wanted.iter().any(|it| person.says(it)))
                 .map(|(id, _)| id.clone())
                 .collect()
         });
+        self.said_by = said_by;
         ui.weak(format!("{} of {}", people.len(), catalog.people.len()));
         if catalog.people.is_empty() {
             ui.weak("People are entities whose script has a property \"name\"");

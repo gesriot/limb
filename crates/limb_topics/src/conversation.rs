@@ -7,7 +7,7 @@ use limb_gameplay::{
     Clock, Effect, EvalContext, Expr, Fact, Facts, FactsCatalog, ItemCatalog, Reference,
 };
 
-use crate::{Answer, Choice, GREETING, Kind, Link, Linker, Target, Then, Topics};
+use crate::{Answer, Choice, GREETING, Kind, Link, Linker, Target, Then, Topic, Topics};
 
 /// What a conversation has to know about the game.
 pub struct Host<'a> {
@@ -23,16 +23,31 @@ pub struct Library {
     topics: Topics,
     /// By the ID of the answer.
     rules: BTreeMap<String, Rule>,
+    /// What has to hold for a whole topic, by its ID.
+    asked: BTreeMap<String, Conditions>,
     args: BTreeMap<String, Expr>,
     linker: Linker,
+}
+
+/// None when one of them cannot be read: then they never hold.
+type Conditions = Option<Vec<Expr>>;
+
+fn read(conditions: &[String]) -> Conditions {
+    conditions.iter().map(|it| Expr::parse(it).ok()).collect()
+}
+
+fn hold(conditions: Option<&Conditions>, state: &EvalContext<'_>) -> bool {
+    // A property that the speaker lacks is no match and no error.
+    let holds = |condition: &Expr| matches!(condition.eval(state), Ok(Fact::Bool(true)));
+    let conditions = conditions.and_then(Option::as_ref);
+    conditions.is_some_and(|all| all.iter().all(holds))
 }
 
 /// Where one answer is, and its conditions.
 struct Rule {
     topic: String,
     place: usize,
-    /// None when one of them cannot be read: then nobody says the answer.
-    conditions: Option<Vec<Expr>>,
+    conditions: Conditions,
 }
 
 /// Something a speaker says.
@@ -57,18 +72,21 @@ impl Library {
         let rules = topics.topics().flat_map(|(id, topic)| {
             let answers = topic.answers.iter().enumerate();
             answers.map(move |(place, answer)| {
-                let conditions = answer.conditions.iter();
                 let rule = Rule {
                     topic: id.to_owned(),
                     place,
-                    conditions: conditions.map(|it| Expr::parse(it).ok()).collect(),
+                    conditions: read(&answer.conditions),
                 };
                 (answer.id.clone(), rule)
             })
         });
         let args = topics.args.iter();
+        let asked = topics.topics();
         Self {
             rules: rules.collect(),
+            asked: asked
+                .map(|(id, topic)| (id.to_owned(), read(&topic.conditions)))
+                .collect(),
             args: args
                 .filter_map(|(name, source)| Some((name.clone(), Expr::parse(source).ok()?)))
                 .collect(),
@@ -90,14 +108,15 @@ impl Library {
 
     fn fits(&self, host: &Host<'_>, answer: &Answer) -> bool {
         let rule = self.rules.get(&answer.id);
-        let conditions = rule.and_then(|rule| rule.conditions.as_ref());
-        // A property that the speaker lacks is no match and no error.
-        let holds = |condition: &Expr| matches!(condition.eval(&host.state), Ok(Fact::Bool(true)));
-        !host.closed.contains(&answer.id) && conditions.is_some_and(|all| all.iter().all(holds))
+        let conditions = rule.map(|rule| &rule.conditions);
+        !host.closed.contains(&answer.id) && hold(conditions, &host.state)
     }
 
     /// The first answer of a topic that fits, from the top.
     fn answer(&self, host: &Host<'_>, topic: &str) -> Option<&Answer> {
+        if !hold(self.asked.get(topic), &host.state) {
+            return None;
+        }
         let mut answers = self.topics.topic(topic)?.answers.iter();
         answers.find(|answer| !answer.reply && self.fits(host, answer))
     }
@@ -220,20 +239,18 @@ impl Conversation {
     }
 }
 
-/// Whether somebody with these properties could say an answer at some time.
-/// Only conditions that are about nothing but the speaker count.
-pub fn could_say(answer: &Answer, props: &BTreeMap<String, Fact>) -> bool {
-    Wanted::new(answer).fits(props)
-}
-
-/// Who an answer is for. It is worth keeping when many people are asked about.
-pub struct Wanted(Option<Vec<Expr>>);
+/// Who could say an answer at some time. Only conditions that are about
+/// nothing but the speaker count. It is worth keeping when many people are
+/// asked about.
+pub struct Wanted(Conditions);
 
 impl Wanted {
-    pub fn new(answer: &Answer) -> Self {
-        let conditions = answer.conditions.iter().map(|it| Expr::parse(it).ok());
-        let conditions: Option<Vec<Expr>> = conditions.collect();
-        Self(conditions.map(|mut all| {
+    /// The topic is None when its own conditions are known to hold.
+    pub fn new(topic: Option<&Topic>, answer: &Answer) -> Self {
+        let topic = topic.filter(|_| !answer.reply);
+        let mut all = topic.map_or(Vec::new(), |topic| topic.conditions.clone());
+        all.extend_from_slice(&answer.conditions);
+        Self(read(&all).map(|mut all| {
             all.retain(is_about_speaker);
             all
         }))
