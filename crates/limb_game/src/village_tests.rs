@@ -1015,6 +1015,98 @@ fn village_answers_open_a_second_arc_and_keys_lead_back() -> Result<()> {
     Ok(())
 }
 
+/// Every text of a picture, and whether a word of it is broken.
+fn placed(shapes: &[egui::epaint::ClippedShape]) -> Vec<(String, egui::Rect, bool)> {
+    let mut texts: Vec<(String, egui::Rect, bool)> = Vec::new();
+    for shape in shapes {
+        // Its shadows are other colors of the same text.
+        let egui::Shape::Text(text) = &shape.shape else {
+            continue;
+        };
+        if text.override_text_color.is_some() || text.galley.rect.size().min_elem() <= 0.0 {
+            continue;
+        }
+        let rows: Vec<_> = text.galley.rows.iter().map(|row| row.row.text()).collect();
+        let broken = rows.windows(2).any(|rows| {
+            let ends = rows[0].chars().next_back();
+            let starts = rows[1].chars().next();
+            ends.is_some_and(char::is_alphanumeric) && starts.is_some_and(char::is_alphanumeric)
+        });
+        let rect = text.visual_bounding_rect();
+        texts.push((text.galley.text().to_owned(), rect, broken));
+    }
+    texts
+}
+
+#[test]
+fn village_answers_stay_readable_with_large_letters() -> Result<()> {
+    let project = Project::open(root())?;
+    let slots = tempfile::tempdir()?;
+    let size = egui::vec2(1280.0, 720.0);
+    // Russian words are the longer ones.
+    for (language, scales) in [("en", vec![2.5]), ("ru", vec![1.0, 2.0, 2.5])] {
+        for scale in scales {
+            let store = SlotStore::new(slots.path().into(), project.id().into());
+            let mut run = Run::open(&project, store)?;
+            let mut settings = PlayerSettings::load_at(&project, slots.path().join("settings.ron"));
+            settings.set_language(language)?;
+            settings.set_ui_scale(scale)?;
+            run.sim.presentation_mut().set_player_settings(settings);
+            let mut host = limb_ui_egui::UiHost::new(project.assets_root());
+            let (theme, fonts, _) = limb_localization::load_theme(project.root());
+            host.configure(&theme, &fonts);
+            let mut check = |run: &mut Run, node: &str, journal: bool| -> Result<()> {
+                run.check_node(node);
+                let mut shapes = Vec::new();
+                for _ in 0..60 {
+                    let input = egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                        ..Default::default()
+                    };
+                    let model = &run.sim.presentation().model;
+                    let mut shown = host.run(input, model, scale, true);
+                    shown.output.textures_delta.clear();
+                    shapes = shown.output.shapes;
+                    run.sim.presentation_mut().events = shown.events;
+                    run.tick()?;
+                }
+                let place = format!("{node}, {language}, {scale}, journal {journal}");
+                let texts = placed(&shapes);
+                let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size / scale);
+                let said = run.placed_text("said").map(|said| said.text.clone());
+                // The journal of large letters takes the whole screen.
+                assert_eq!(said.is_some(), !journal || scale < 2.0, "{place}");
+                assert!(said.is_none_or(|said| texts.iter().any(|it| it.0 == said)));
+                for (index, (text, rect, broken)) in texts.iter().enumerate() {
+                    assert!(!broken, "{place}: {text}");
+                    let own = run.sim.presentation().model.texts();
+                    if !own.iter().any(|it| it.text == *text) {
+                        continue;
+                    }
+                    assert!(screen.contains_rect(*rect), "{place}: {text} at {rect}");
+                    for (other, (beside, at, _)) in texts.iter().enumerate() {
+                        let both = rect.intersect(*at);
+                        assert!(
+                            index == other || both.width().min(both.height()) < 3.0,
+                            "{place}: {text} at {rect}, {beside} at {at}"
+                        );
+                    }
+                }
+                Ok(())
+            };
+            run.use_target("Elin", 1.05)?;
+            check(&mut run, "hub", false)?;
+            run.tap(Key::Q)?;
+            check(&mut run, "hub", false)?;
+            run.tap(Key::E)?;
+            check(&mut run, "about", false)?;
+            run.tap(Key::Tab)?;
+            check(&mut run, "about", true)?;
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn village_miller_talks_about_topics_that_the_player_has_heard_of() -> Result<()> {
     let project = Project::open(root())?;

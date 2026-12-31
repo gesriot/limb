@@ -342,7 +342,9 @@ local function topics(ui, current)
 end
 
 local function conversation(self, ui, current)
-    face(self, current, if current.topics then topics(ui, current) else answers(self, ui, current))
+    local room = if current.topics then topics(ui, current) else answers(self, ui, current)
+    face(self, current, room)
+    return room
 end
 
 local journal_max_bytes = 64 * 1024
@@ -628,9 +630,11 @@ return {
         if current ~= nil or self.state.journal_open then
             set_menu(true)
             if current ~= nil then
-                conversation(self, ui, current)
+                local room = conversation(self, ui, current)
+                local _, height = ui:size()
                 local unread = Journal.unread()
-                if not self.state.journal_open and unread > 0 then
+                -- The badge never lies on the words of the speaker.
+                if not self.state.journal_open and unread > 0 and room and room * height > 90 then
                     ui:panel("journal-badge", "top-left", 200):text(Loc.t("village-journal-hud-unread", {
                         key = key("journal"),
                         count = unread,

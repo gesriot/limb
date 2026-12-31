@@ -239,7 +239,8 @@ speaker, and below them an arc of answers. The menu that led here stays under it
 with the answer that was given, so there are two arcs at most. **Q**, **W** and
 **E** give the three answers in the middle, a click gives any of them, and the
 wheel brings the others closer. **A** goes one menu back, **D** to the first one,
-and **C** ends the talk:
+and **C** ends the talk. Letters follow the scale of the interface; when they are
+large, only the open arc stays, and very long words make the text smaller:
 
 ```lua
 local arc = require("scripts/std/answer_arc")

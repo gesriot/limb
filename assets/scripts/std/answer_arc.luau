@@ -17,6 +17,9 @@
 -- answer that was given; the upper one is open. A menu has no text of its own:
 -- the line that leads to it stays over it, also when the player comes back.
 --
+-- Letters grow with the scale of the interface. Large ones need the whole
+-- screen: then there is one arc, and of the answers beside it only a sign.
+--
 -- The project needs the actions answer_left, answer_middle, answer_right,
 -- talk_back, talk_start and talk_end, and the axis answer_scroll.
 local arc = {}
@@ -24,6 +27,8 @@ local arc = {}
 local keys = { "answer_left", "answer_middle", "answer_right" }
 local rate = 11 -- of every motion, per second
 local lowest = 0.9 -- of the height of the screen: the answers of the lower arc
+local highest = 0.02 -- nothing is written above this
+local letter = 0.62 -- the width of a wide letter, by its size
 
 local function toward(value, goal, dt)
     return goal + (value - goal) * math.exp(-rate * dt)
@@ -35,6 +40,15 @@ local function short(text, letters)
         return text
     end
     return string.sub(text, 1, utf8.offset(text, letters) - 1) .. "…"
+end
+
+-- The size at which the longest word is not broken.
+local function fitting(text, size, width)
+    local longest = 1
+    for word in string.gmatch(text, "%S+") do
+        longest = math.max(longest, utf8.len(word) or #word)
+    end
+    return math.min(size, width / (longest * letter))
 end
 
 -- Three answers can be given, the others wait beside them: the number of the
@@ -51,15 +65,25 @@ local function key_of(count, index, center)
     return index - center + 2
 end
 
+-- How wide an answer is and how far from the next one.
+local function columns(count, large)
+    if large then
+        return 0.3, 0.315
+    end
+    if count > 3 then
+        return 0.175, 0.19
+    end
+    return 0.25, 0.27
+end
+
 -- How far an answer is from the middle of the arc, and how much lower.
-local function place(count, far)
-    local step = if count > 3 then 0.19 else 0.27
+local function place(step, far, large)
     local x = if far <= 1 then far * step
         -- Wide answers give way to narrow ones.
-        elseif far <= 2 then step + (far - 1) * 0.135
+        elseif far <= 2 then step + (far - 1) * (if large then 0.165 else 0.135)
         else step + 0.135 + (far - 2) * 0.105
     local bend = 1.4 * x / 0.19
-    return x, 0.04 * (math.sqrt(1 + bend * bend) - 1)
+    return x, (if large then 0.015 else 0.04) * (math.sqrt(1 + bend * bend) - 1)
 end
 
 local function row_of(view, node, count, chosen)
@@ -89,16 +113,18 @@ local function draw(ui, row, node, answers, goal, look)
     -- All arcs have one bend, so the whole height of a text counts for the arc
     -- above, and only what is over the middle for the words of the speaker.
     local clicked, height, top = nil, 0, 0
+    local wide, step = columns(count, look.large)
+    local narrow = if look.large then wide else 0.1
+    local seen = if look.large then 2.5 else 3.5
     for index, answer in ipairs(answers) do
         local offset = index - row.scroll
         local far = math.abs(offset)
         local key = key_of(count, index, row.center)
         local near = key >= 1 and key <= 3
-        if far < 3.5 then
-            local x, drop = place(count, far)
+        if far < seen then
+            local x, drop = place(step, far, look.large)
             local aside = math.clamp(far - 1, 0, 1)
-            local wide = if count > 3 then 0.175 else 0.25
-            local opacity = if near then 1 else 0.55 * math.min(1, 3.5 - far)
+            local opacity = if near then 1 else 0.7 * math.min(1, seen - far)
             local color = look.text
             if row.hovered == answer.id or look.chosen == answer.id then
                 color = look.accent
@@ -107,20 +133,19 @@ local function draw(ui, row, node, answers, goal, look)
             end
             local at = look.left + look.width * (0.5 + (if offset < 0 then -x else x))
             local bottom = row.base + drop * look.height
-            local shown = ui:text(
-                `{node}/{answer.id}`,
-                if far > 1.5 then short(answer.text, 28) else answer.text,
-                at,
-                bottom,
-                {
-                    pivot = "bottom",
-                    width = look.width * (wide + (0.1 - wide) * aside),
-                    size = look.size * (1 - 0.25 * aside),
-                    color = color,
-                    opacity = opacity * row.opacity,
-                    clickable = look.chosen == nil,
-                }
-            )
+            local text = answer.text
+            if far > 1.5 then
+                text = if look.large then "…" else short(text, 28)
+            end
+            local width = look.width * (wide + (narrow - wide) * aside)
+            local shown = ui:text(`{node}/{answer.id}`, text, at, bottom, {
+                pivot = "bottom",
+                width = width,
+                size = fitting(text, look.size * (1 - 0.25 * aside), width),
+                color = color,
+                opacity = opacity * row.opacity,
+                clickable = look.chosen == nil,
+            })
             if shown.clicked then
                 clicked = index
             end
@@ -229,9 +254,15 @@ local function hints(ui, look, talk, options)
     }
     local pressed
     for index, hint in ipairs(rows) do
-        local y = look.height * 0.62 + (index - 1) * look.size * 1.7
-        local shown = ui:text(hint.action, `{look.key(hint.action)}  {hint.text}`, look.left + look.width * 0.985, y, {
-            pivot = "right",
+        local x, y = 0.985, look.height * 0.62 + (index - 1) * look.size * 1.7
+        local pivot = "right"
+        if look.large then
+            -- One row below the answers.
+            x, y = ({ 0.015, 0.5, 0.985 })[index], look.height * 0.985
+            pivot = ({ "bottom-left", "bottom", "bottom-right" })[index]
+        end
+        local shown = ui:text(hint.action, `{look.key(hint.action)}  {hint.text}`, look.left + look.width * x, y, {
+            pivot = pivot,
             size = look.size * 0.85,
             color = look.text,
             opacity = if hint.works then 0.85 else 0.3,
@@ -257,7 +288,7 @@ function arc.show(self, ui, current, options)
     end
     local view = self.answer_arc
     if view == nil then
-        view = { rows = {}, wheel = 0, shown = 0 }
+        view = { rows = {}, wheel = 0, shown = 0, fit = 1, checked = 0 }
         self.answer_arc = view
     end
     local talk = read(self, current, options)
@@ -280,12 +311,20 @@ function arc.show(self, ui, current, options)
         key = key,
     }
 
-    local base = height * lowest
+    if look.width < look.size * 20 then
+        -- A panel has taken the room, and the talk waits behind it.
+        return view.room
+    end
+    look.large = look.size > look.width * 0.0195
+    look.size *= view.fit
+
+    local first = height * lowest - (if look.large then look.size * 0.9 else 0)
+    local base = first
     for _, row in pairs(view.rows) do
         row.used = false
     end
     local previous = talk.previous
-    if previous then
+    if previous and not look.large then
         local row = row_of(view, previous.node, #previous.answers, previous.index)
         look.chosen = previous.chosen
         draw(ui, row, previous.node, previous.answers, base, look)
@@ -309,7 +348,7 @@ function arc.show(self, ui, current, options)
     local x, bottom = left + look.width / 2, row.base - row.top - look.size * 0.8
     local said = ui:text("said", talk.text, x, bottom, {
         pivot = "bottom",
-        width = look.width * 0.62,
+        width = look.width * (if look.large then 0.94 else 0.62),
         size = look.size * 1.15,
         color = look.text,
         opacity = view.shown,
@@ -323,6 +362,17 @@ function arc.show(self, ui, current, options)
             opacity = if said.height > 0 then 1 else 0,
         })
         top -= look.size * 1.4
+    end
+
+    -- A text that is too long makes all letters of this talk smaller. How high
+    -- everything is becomes known a frame later.
+    local above = base - row.top - (bottom - top) - look.size * 0.8
+    view.checked = if view.said == talk.text and row.height > 0 then view.checked + 1 else 0
+    view.said = talk.text
+    if view.checked > 1 and above < height * highest and view.fit > 0.4 then
+        local fits = (first - height * highest) / (first - above)
+        view.fit *= math.clamp(math.sqrt(fits), 0.8, 0.98)
+        view.checked = 0
     end
 
     local pressed = hints(ui, look, talk, options)
@@ -340,7 +390,8 @@ function arc.show(self, ui, current, options)
             Dialogue.choose(answer.id)
         end
     end
-    return if said.height > 0 then math.clamp(top / height, 0.2, 0.5) else 0.5
+    view.room = if said.height > 0 then math.clamp(top / height, 0.2, 0.5) else 0.5
+    return view.room
 end
 
 return arc
